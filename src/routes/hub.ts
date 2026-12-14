@@ -44,13 +44,13 @@ hub.get('/status', async (c) => {
     db.batch([
       db.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE status = 'new'"),
       db.prepare("SELECT id, at, email FROM reset_requests WHERE status = 'open' ORDER BY id DESC LIMIT 10"),
-      db.prepare('SELECT COUNT(*) AS n, MAX(last_login_at) AS last FROM admin_users'),
+      db.prepare('SELECT COUNT(*) AS n, MAX(last_login_at) AS last, MIN(guide_done_at) AS guide, COUNT(guide_done_at) AS guided FROM admin_users'),
     ]),
   ]);
   const t = tr({ ...s, ui: { ...s.ui!, lang: 'en' } });
   const ms = usage ? meters(usage).sort((a, b) => b.used / b.limit - a.used / a.limit) : [];
   const top = worst(usage);
-  const admins = extra[2].results[0] as { n: number; last: string | null };
+  const admins = extra[2].results[0] as { n: number; last: string | null; guide: string | null; guided: number };
   return c.json({
     version: TEMPLATE_VERSION,
     name: s.storeName,
@@ -73,6 +73,8 @@ hub.get('/status', async (c) => {
     resets: extra[1].results,
     supportAccess: s.supportAccess,
     admins: admins.n,
+    // When the owner finished the first-login admin tour (null: not yet; every admin account must take it).
+    guideDoneAt: admins.n && admins.guided === admins.n ? admins.guide : null,
     lastLoginAt: admins.last ? admins.last.replace(' ', 'T') + (admins.last.endsWith('Z') ? '' : 'Z') : null,
   });
 });

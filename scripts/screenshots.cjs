@@ -221,7 +221,86 @@ async function makeImage(browser, svgUrl, size, file) {
   await a.fill('input[name=email]', ADMIN.email);
   await a.fill('input[name=password]', ADMIN.password);
   await Promise.all([a.waitForNavigation(), a.click('button[type=submit]')]);
-  assert(a.url().includes('/admin/settings'), 'Setup logs in and opens settings');
+  assert(new URL(a.url()).pathname === '/admin', 'Setup logs in and opens the overview');
+
+  // ---------- Admin tour: mandatory on the first login ----------
+  log('\n# Admin tour');
+  const tourInfo = () => a.evaluate(() => {
+    const d = JSON.parse(document.getElementById('tour-data')?.textContent || 'null');
+    return {
+      steps: d?.steps ?? [], card: !!document.querySelector('.tour-card'),
+      title: document.querySelector('#tour-title')?.textContent ?? '', count: document.querySelector('.tour-count')?.textContent ?? '',
+      exit: !!document.querySelector('.tour-exit'), spot: getComputedStyle(document.querySelector('.tour-spot') || document.body).display !== 'none',
+    };
+  });
+  let ti = await tourInfo();
+  assert(ti.card && ti.title.includes('Welcome'), `The tour starts on the first login (“${ti.title}”)`);
+  assert(ti.count === `Step 1 of ${ti.steps.length}` && ti.steps.length >= 17, `Tour shows its progress (${ti.count})`);
+  assert(!ti.exit, 'The first tour has no exit button');
+  await shot(a, 'desktop', '27-admin-tour-welcome', { full: false });
+  await a.keyboard.press('Escape');
+  assert((await tourInfo()).card, 'Escape does not close the first tour');
+  await a.goto(BASE + '/admin/products', { waitUntil: 'networkidle' });
+  assert(new URL(a.url()).pathname === '/admin', 'Other admin pages lead back to the tour step');
+  const blocked = await a.evaluate(() => { const e = document.elementFromPoint(innerWidth / 2, innerHeight - 40); return !!e?.closest('.tour'); });
+  assert(blocked, 'The page under the tour cannot be clicked');
+  const seen = [];
+  for (let k = 0; k < 40; k++) {
+    ti = await tourInfo();
+    if (!ti.card) break;
+    const n = Number(ti.count.match(/\d+/)?.[0]) - 1;
+    const st = ti.steps[n];
+    seen.push(st.id);
+    if (st.id === 'add') {
+      assert(ti.spot, 'A step highlights its part of the page');
+      await shot(a, 'desktop', '27b-admin-tour-spotlight', { full: false });
+    }
+    if (st.id === 'list') {
+      // A reload continues from the same step.
+      await a.reload({ waitUntil: 'networkidle' });
+      assert((await tourInfo()).count === ti.count, 'A reload continues the tour where it was');
+    }
+    if (n === ti.steps.length - 1) {
+      await Promise.all([a.waitForNavigation(), a.click('.tour-actions .btn-brand')]);
+      break;
+    }
+    const next = ti.steps[n + 1];
+    const moves = next.page !== new URL(a.url()).pathname;
+    if (st.click) {
+      assert(moves, `Step “${st.id}” leads to another page`);
+      // The highlighted link itself is the way on.
+      await Promise.all([a.waitForURL((u) => u.pathname === next.page), a.click(`[data-tour="${st.id}"]`)]);
+      await a.waitForLoadState('networkidle');
+    } else if (moves) {
+      await Promise.all([a.waitForURL((u) => u.pathname === next.page), a.click('.tour-actions .btn-brand')]);
+      await a.waitForLoadState('networkidle');
+    } else {
+      await a.click('.tour-actions .btn-brand');
+    }
+  }
+  assert(seen.length === ti.steps.length && seen.includes('support'), `Every tour step was shown (${seen.length})`);
+  assert(new URL(a.url()).pathname === '/admin' && (await a.textContent('.alert-ok')).includes('Tour finished'), 'Finishing the tour opens the overview');
+  assert(!(await a.$('#tour-data')), 'The tour does not come back after it is finished');
+  await a.goto(BASE + '/admin/products', { waitUntil: 'networkidle' });
+  assert(new URL(a.url()).pathname === '/admin/products', 'Admin pages open normally after the tour');
+  await a.click('.help-link');
+  await a.waitForLoadState('networkidle');
+  assert(a.url().endsWith('/admin/guide#listings'), 'Help on a page opens its part of the guide');
+  await shot(a, 'desktop', '28-admin-guide', { full: false });
+  await a.fill('[data-guide-search]', 'whatsapp');
+  const visibleArticles = await a.$$eval('article.guide-article', (els) => els.filter((e) => !e.hidden).map((e) => e.id));
+  assert(visibleArticles.includes('enquiries') && !visibleArticles.includes('texts'), `Guide search filters the articles (${visibleArticles.join(', ')})`);
+  await a.fill('[data-guide-search]', 'zzzqqq');
+  assert(await a.isVisible('[data-guide-none]'), 'Guide search says when nothing matches');
+  // Taking the tour again: optional, and it can be left.
+  await a.fill('[data-guide-search]', '');
+  await Promise.all([a.waitForNavigation(), a.click('form[action="/admin/guide/restart"] button')]);
+  ti = await tourInfo();
+  assert(ti.card && ti.count.startsWith('Step 1 ') && ti.exit, 'The tour can be taken again, with an exit button');
+  await Promise.all([a.waitForNavigation(), a.click('.tour-exit')]);
+  assert(!(await a.$('#tour-data')), 'Leaving the tour again ends it');
+  await a.goto(BASE + '/admin/account', { waitUntil: 'networkidle' });
+  assert((await a.textContent('.activity')).includes('Finished the admin tour'), 'Activity lists the finished tour');
 
   // Contact taps are counted (mobile context has a normal browser user agent; headless ones are ignored as bots).
   const enqTotal = async () => { await a.goto(BASE + '/admin', { waitUntil: 'networkidle' }); return Number(await a.textContent('.enq-total strong')); };

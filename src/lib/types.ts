@@ -78,7 +78,7 @@ export type Settings = {
   /** Per-request language context. Never saved. */
   ui?: Ui;
   /** Admin pages only: latest free-tier check and new-enquiry count. Never saved. */
-  admin?: { usage: UsageSnapshot | null; unread: number; support: string };
+  admin?: { usage: UsageSnapshot | null; unread: number; support: string; hub: boolean; tour: { index: number; mandatory: boolean } | null };
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -169,5 +169,5 @@ export type Variant = {
 export const CONTACT_METHODS = ['whatsapp', 'call', 'sms', 'email'] as const;
 
 /** support is the hub user's email when the hub signed in, empty for the owner. */
-export type AdminUser = { id: number; email: string; support: string };
+export type AdminUser = { id: number; email: string; support: string; guideDoneAt: string | null; guideStep: number | null };
 export type AppEnv = { Bindings: Env; Variables: { settings: Settings; user: AdminUser; viewedProduct?: number } };

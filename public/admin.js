@@ -453,6 +453,24 @@
   // ----- Success messages fade after a while -----
   $$('[data-autohide]').forEach((el) => setTimeout(() => { el.style.transition = 'opacity .4s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 450); }, 5000));
 
+  // ----- Guide: filter the articles as you type -----
+  const guideSearch = $('[data-guide-search]');
+  if (guideSearch) {
+    const articles = $$('article[data-guide-item]');
+    guideSearch.addEventListener('input', () => {
+      const terms = guideSearch.value.toLowerCase().split(/\s+/).filter(Boolean);
+      let shown = 0;
+      for (const a of articles) {
+        const hit = terms.every((w) => a.dataset.search.includes(w));
+        a.hidden = !hit;
+        const toc = $(`li[data-guide-item="${a.id}"]`);
+        if (toc) toc.hidden = !hit;
+        if (hit) shown++;
+      }
+      $('[data-guide-none]').hidden = shown > 0;
+    });
+  }
+
   // Remove ?n= from the address bar so a refresh doesn't repeat the message.
   if (location.search.includes('n=')) {
     const u = new URL(location.href);

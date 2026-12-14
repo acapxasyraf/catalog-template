@@ -2,6 +2,24 @@
 
 Template releases. Stores see their version on the admin Account page.
 
+## 1.6.0
+
+- Admin tour: on their first login every store owner is taken through the admin step by step
+  (18 short steps, 17 without a hub): the overview, adding and finding listings, the enquiry
+  inbox, contact settings, appearance, texts, password, support access, activity and the guide.
+  Each step highlights its part of the page; the menu steps ask the owner to tap the real link.
+  It cannot be skipped: until it is finished, every admin page opens on the current step, and a
+  reload or the next login continues where it was. Support sessions never see it. Existing owners
+  get it once, on their next visit after this update.
+- Guide (Admin → Guide, and Account → More on phones): twelve short articles in English and Malay,
+  using the store's own words for its items, with search as you type. A **Help** button at the top
+  of every admin page opens the part about that page. **Take the tour again** replays the tour,
+  which can then be left at any time.
+- The finished tour is listed in Account → Activity, and the hub shows which owners have not
+  finished it yet.
+- Phones: the admin no longer gets wider than the screen on Store settings and Appearance.
+- Database migration `0005` adds the tour progress to admin accounts.
+
 ## 1.5.0
 
 - Visits on the Overview: page views and visitors per day for 30 days, and the most viewed

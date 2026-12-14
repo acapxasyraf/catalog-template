@@ -65,13 +65,13 @@ export async function currentUser(c: Context<{ Bindings: Env; Variables: any }>)
   if (!token) return null;
   const now = Math.floor(Date.now() / 1000);
   return c.env.DB.prepare(
-    'SELECT u.id, u.email, s.support FROM sessions s JOIN admin_users u ON u.id = s.user_id WHERE s.id = ? AND s.expires_at > ?',
+    'SELECT u.id, u.email, s.support, u.guide_done_at AS guideDoneAt, u.guide_step AS guideStep FROM sessions s JOIN admin_users u ON u.id = s.user_id WHERE s.id = ? AND s.expires_at > ?',
   )
     .bind(await sha256(token), now)
-    .first<{ id: number; email: string; support: string }>();
+    .first<{ id: number; email: string; support: string; guideDoneAt: string | null; guideStep: number | null }>();
 }
 
-export type AdminVars = { user: { id: number; email: string; support: string } };
+export type AdminVars = { user: { id: number; email: string; support: string; guideDoneAt: string | null; guideStep: number | null } };
 
 /** Requires a logged-in admin. Redirects to setup when no admin exists yet. */
 export const requireAdmin: MiddlewareHandler<{ Bindings: Env; Variables: any }> = async (c, next) => {

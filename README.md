@@ -44,6 +44,7 @@ There is no separate frontend build. `wrangler deploy` ships everything.
 - Store settings: languages, what the store sells (the word for its items and its availability labels, in English and Malay), logo upload (also generates the app icons), store name and tagline, home headline, about text, owner, address, hours, map link, currency and number format, WhatsApp, phone and email, which contact methods to show, the message template, and social links
 - Visits: page views, visitors and the most viewed listings over 30 days, counted without cookies
 - Account: change password, recent activity (yours, support's and enquiries), support access switch, log out
+- Admin tour and guide: a step-by-step tour on the owner's first login (required once), and a searchable guide in English and Malay with a Help button on every page. See *Admin tour and guide* below
 - Forgotten password: “Forgot password?” sends a request to the hub; see *Hub* below
 
 ## Run locally
@@ -155,6 +156,25 @@ Fonts are self-hosted from `public/fonts` under the SIL Open Font License: Brico
 Albert Sans, Fraunces, Source Sans 3, Barlow, Barlow Condensed, Nunito, DM Serif Display and
 DM Sans. Only the chosen pair is preloaded.
 
+## Admin tour and guide
+
+The first time an owner logs in, the admin walks them through itself: each step highlights a part of
+a page and explains it, and the steps that move to another page ask them to tap the real menu link.
+The tour is required once. Until it is finished every admin page opens on the current step, and a
+reload or a new login continues from there. When it is finished the owner lands on the Overview and
+never sees it again unless they choose **Take the tour again** in the Guide; that replay can be left
+with **Exit tour** or Escape. Support sessions from the hub never get the tour.
+
+**Guide** in the menu (on phones: Account → More) has short articles on every part of the admin,
+in the admin's language and with the store's own words for its items, filtered as you type. The
+**Help** button at the top of each admin page opens the article for that page.
+
+The steps and articles are in `src/lib/guide.ts`, in English and Malay side by side. Each step names
+its page and the elements to highlight (`data-tour="…"` attributes or CSS selectors; if none is
+visible the step shows in the middle of the screen). `public/tour.js` draws the tour. The owner's
+progress is saved in `admin_users.guide_step` and the finish time in `guide_done_at`, which the hub
+also shows.
+
 ## Hub
 
 The separate **catalog-hub** project is one dashboard for all your stores: visits, enquiries,
@@ -242,11 +262,12 @@ src/routes/              site.tsx (public pages, sitemaps, media), admin.tsx, ap
 src/lib/                 auth, settings, product queries and search, saving products, CSV, enquiries, media uploads
 src/views/site/          public pages (layout, home, listing, product, about)
 src/views/admin/         admin pages
-public/                  styles.css, admin.css, app.js, admin.js, sw.js, fonts, icons
+public/                  styles.css, admin.css, app.js, admin.js, tour.js, sw.js, fonts, icons
 migrations/              D1 schema
 src/lib/i18n.ts          languages: t('…') translation, /ms/… addresses; i18n-ms.json holds the Malay texts
 src/lib/appearance.ts    styles, fonts and layout choices (Admin → Appearance)
 src/lib/visits.ts        cookie-less visit counts; activity.ts the activity log; hub-sign.ts signed hub requests
+src/lib/guide.ts         the admin tour steps and guide articles (English and Malay); public/tour.js draws the tour
 src/lib/usage.ts         free-tier meters (R2 bucket list, D1 size, optional account-wide GraphQL)
 scripts/i18n-check.mjs   lists texts missing from a translation
 scripts/seed.mjs         demo data generator

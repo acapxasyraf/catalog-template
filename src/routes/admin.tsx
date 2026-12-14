@@ -14,7 +14,7 @@ import {
 } from '../lib/products';
 import { parseSpecLines, upsertProduct, type ProductInput, type VariantInput } from '../lib/save';
 import { saveSettings } from '../lib/settings';
-import type { AppEnv, Category, Env, ProductImage, ProductRow, Settings, Variant } from '../lib/types';
+import type { AdminUser, AppEnv, Category, Env, ProductImage, ProductRow, Settings, Variant } from '../lib/types';
 import type { T } from '../lib/i18n';
 import { AVAILABILITY, clampInt, isHexColor, parseMoney, parseSpecs, slugify } from '../lib/util';
 import { AVAILABILITY_KEYS, DEFAULT_WORDING, DEFAULT_WORDING_MS, WORDING_PRESETS, matchingPreset, words } from '../lib/wording';
@@ -25,6 +25,8 @@ import { InboxPage, UsagePage } from '../views/admin/inbox';
 import { AppearancePage } from '../views/admin/appearance';
 import { STORE_TEXTS, TextsPage, placeholders, storeLangs, type TextFilters } from '../views/admin/texts';
 import { normalizeAppearance } from '../lib/appearance';
+import { tourSteps } from '../lib/guide';
+import { GuidePage } from '../views/admin/guide';
 
 export const admin = new Hono<AppEnv>();
 type C = Context<AppEnv>;
@@ -49,6 +51,7 @@ function notice(c: C) {
     case 'cat_saved': return t('Category saved.');
     case 'cat_deleted': return t('Category deleted.');
     case 'welcome': return t('Your admin account is ready. Start with your store settings.');
+    case 'tour_done': return t('Tour finished. The guide is always under Guide in the menu.');
     case 'bulk': return t('Updated {count}.', { count: w.count(count) });
     case 'bulk_deleted': return t('Deleted {count}.', { count: w.count(count) });
     case 'created': return t('{One} added.', w);
@@ -110,7 +113,8 @@ admin.post('/setup', async (c) => {
   const res = await c.env.DB.prepare("INSERT INTO admin_users (email, password_hash, last_login_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))").bind(email, await hashPassword(password)).run();
   await logActivity(c.env.DB, 'owner', 'setup').run();
   await createSession(c, res.meta.last_row_id as number);
-  return c.redirect('/admin/settings?n=welcome');
+  // The first-login tour starts on the overview.
+  return c.redirect('/admin');
 });
 
 admin.get('/login', async (c) => {
@@ -245,6 +249,19 @@ admin.use('*', async (c, next) => {
 });
 const s_on = (on: boolean) => (on ? 'on' : 'off');
 
+/**
+ * The admin tour. An owner who has not finished it yet takes it at every login: every admin page leads
+ * back to the step they were on, so it is done once and then never again. Taking it again from the
+ * guide is optional and can be left at any time. Support sessions never see it.
+ */
+function tourState(user: AdminUser, hub: boolean): { index: number; mandatory: boolean } | null {
+  if (user.support) return null;
+  const mandatory = !user.guideDoneAt;
+  if (!mandatory && user.guideStep == null) return null;
+  const last = tourSteps(hub).length - 1;
+  return { index: Math.max(0, Math.min(last, user.guideStep ?? 0)), mandatory };
+}
+
 // Every admin page shows the usage warning and the new-enquiry count: one batched read.
 admin.use('*', async (c, next) => {
   const db = c.env.DB;
@@ -254,11 +271,66 @@ admin.use('*', async (c, next) => {
   ]);
   let usage: UsageSnapshot | null = null;
   try { usage = usageRow.results[0] ? JSON.parse((usageRow.results[0] as { value: string }).value) : null; } catch { /* re-measured below */ }
-  c.get('settings').admin = { usage, unread: (unread.results[0] as { n: number }).n, support: c.get('user').support };
+  const user = c.get('user');
+  const hub = !!(c.env.HUB_URL && c.env.HUB_SECRET);
+  c.get('settings').admin = { usage, unread: (unread.results[0] as { n: number }).n, support: user.support, hub, tour: tourState(user, hub) };
   // The daily cron keeps this fresh; this covers stores deployed without it.
   if (isStale(usage)) c.executionCtx.waitUntil(refreshUsage(c.env).catch((e) => console.error('usage check failed', e)));
   await next();
 });
+
+// Until the owner has finished the tour, admin pages open on the tour's current step.
+admin.use('*', async (c, next) => {
+  const tour = c.get('settings').admin?.tour;
+  if (tour?.mandatory && c.req.method === 'GET' && !c.req.path.startsWith('/admin/guide/') && !c.req.path.endsWith('.csv')) {
+    const page = tourSteps(c.get('settings').admin!.hub)[tour.index].page;
+    if (c.req.path.replace(/\/$/, '') !== page.replace(/\/$/, '')) return c.redirect(page);
+  }
+  await next();
+});
+
+/* ------------------------------------------------------------------ */
+/* Guide and tour                                                      */
+/* ------------------------------------------------------------------ */
+
+admin.get('/guide', (c) => c.html(<GuidePage s={c.get('settings')} notice={notice(c)} />));
+// The tour script saves where the owner is, so a reload or the next login continues from there.
+admin.post('/guide/progress', async (c) => {
+  const user = c.get('user');
+  const tour = c.get('settings').admin?.tour;
+  if (user.support || !tour) return c.json({ ok: false }, 409);
+  const body = await c.req.json<{ step?: unknown }>().catch(() => ({ step: undefined }));
+  const last = tourSteps(c.get('settings').admin!.hub).length - 1;
+  const step = Math.max(0, Math.min(last, Math.floor(Number(body.step) || 0)));
+  await c.env.DB.prepare('UPDATE admin_users SET guide_step = ? WHERE id = ?').bind(step, user.id).run();
+  return c.json({ ok: true, step });
+});
+admin.post('/guide/done', async (c) => {
+  const user = c.get('user');
+  if (user.support) return c.redirect('/admin/guide');
+  const first = !user.guideDoneAt;
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE admin_users SET guide_done_at = COALESCE(guide_done_at, strftime('%Y-%m-%dT%H:%M:%SZ', 'now')), guide_step = NULL WHERE id = ?").bind(user.id),
+    ...(first ? [logActivity(c.env.DB, 'owner', 'guide_done')] : []),
+  ]);
+  return c.redirect(first ? '/admin?n=tour_done' : '/admin/guide?n=tour_done');
+});
+admin.post('/guide/restart', async (c) => {
+  const user = c.get('user');
+  if (user.support) return c.redirect('/admin/guide');
+  await c.env.DB.prepare('UPDATE admin_users SET guide_step = 0 WHERE id = ?').bind(user.id).run();
+  return c.redirect('/admin');
+});
+// Leaving a replay. The first tour cannot be left; it can only be finished.
+admin.post('/guide/exit', async (c) => {
+  const user = c.get('user');
+  if (!user.support && user.guideDoneAt) await c.env.DB.prepare('UPDATE admin_users SET guide_step = NULL WHERE id = ?').bind(user.id).run();
+  return c.redirect(safeAdmin(c.req.query('back')));
+});
+const safeAdmin = (v: unknown) => {
+  const b = String(v ?? '');
+  return b.startsWith('/admin') && !b.startsWith('//') && !b.includes('\\') ? b : '/admin/guide';
+};
 
 /** Throws when the usage guard has paused uploads. */
 function assertUploadsAllowed(c: C) {

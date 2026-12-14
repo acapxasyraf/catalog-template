@@ -92,7 +92,7 @@ export function Dashboard({ s, stats, recent, enquiries, visits, notice }: { s: 
         {stats.drafts > 0 && <>, {t.rich('{n} hidden', { n: <strong>{stats.drafts}</strong> })}</>}.
       </p>
 
-      <section class="panel">
+      <section class="panel" data-tour="enquiries">
         <div class="panel-head">
           <h2>{t('Enquiries, last 30 days')}</h2>
           <a class="link" href="/admin/enquiries">{unread > 0 ? t('Inbox: {n} new', { n: unread }) : t('Open the inbox')}</a>
@@ -142,7 +142,7 @@ export function Dashboard({ s, stats, recent, enquiries, visits, notice }: { s: 
         )}
       </section>
 
-      <section class="panel">
+      <section class="panel" data-tour="visits">
         <div class="panel-head">
           <h2>{t('Visits, last 30 days')}</h2>
         </div>
@@ -889,6 +889,7 @@ const ACTIVITY: Record<string, string> = {
   usage_guard_on: msg('Upload guard turned on'),
   usage_guard_off: msg('Upload guard turned off'),
   enquiry: msg('Enquiry'),
+  guide_done: msg('Finished the admin tour'),
 };
 const BULK: Record<string, string> = {
   publish: msg('Show in store'), unpublish: msg('Hide from store'), feature: msg('Feature on home page'), unfeature: msg('Stop featuring'),
@@ -924,7 +925,7 @@ export function AccountPage({ s, email, activity, hub, notice, error }: { s: Set
   const t = tr(s);
   return (
     <AdminLayout s={s} title={t('Account')} section="account" notice={notice} error={error}>
-      <section class="panel narrow">
+      <section class="panel narrow" data-tour="password">
         <h2>{t('Change password')}</h2>
         <p class="muted">{t('Logged in as {email}', { email })}</p>
         <form method="post" action="/admin/account" class="form">
@@ -946,7 +947,7 @@ export function AccountPage({ s, email, activity, hub, notice, error }: { s: Set
           </form>
         </section>
       )}
-      <section class="panel narrow">
+      <section class="panel narrow" data-tour="activity">
         <h2>{t('Activity')}</h2>
         <ActivityList s={s} rows={activity} />
       </section>
@@ -958,6 +959,7 @@ export function AccountPage({ s, email, activity, hub, notice, error }: { s: Set
           <li><a href="/admin/texts">{t('Texts')}</a></li>
           <li><a href="/admin/usage">{t('Usage')}</a></li>
           <li><a href="/admin/settings">{t('Store settings')}</a></li>
+          <li><a href="/admin/guide">{t('Guide')}</a></li>
         </ul>
       </section>
       <section class="panel narrow">

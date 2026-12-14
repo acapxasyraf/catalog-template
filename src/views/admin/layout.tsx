@@ -6,8 +6,9 @@ import { ASSET_VERSION, Monogram, themeStyle } from '../site/layout';
 import { words } from '../../lib/wording';
 import { clientTextsJson, tr, ui, type T } from '../../lib/i18n';
 import { BLOCK_AT, level, worst, type Meter } from '../../lib/usage';
+import { HELP_FOR, fill, tourSteps } from '../../lib/guide';
 
-type Section = 'dashboard' | 'products' | 'enquiries' | 'categories' | 'settings' | 'appearance' | 'texts' | 'usage' | 'account';
+export type Section = 'dashboard' | 'products' | 'enquiries' | 'categories' | 'settings' | 'appearance' | 'texts' | 'usage' | 'account' | 'guide';
 
 export function AdminShell({ s, title, children }: { s: Settings; title: string; children: Child }) {
   const lang = ui(s).lang;
@@ -36,7 +37,7 @@ export function AdminShell({ s, title, children }: { s: Settings; title: string;
 }
 
 /** Menu items that only show in the side menu on a computer; on phones they are under Account → More. */
-const MORE: Section[] = ['categories', 'appearance', 'texts', 'usage'];
+const MORE: Section[] = ['categories', 'appearance', 'texts', 'usage', 'guide'];
 
 export function AdminLayout({ s, title, section, notice, error, children, actions }: { s: Settings; title: string; section: Section; notice?: string; error?: string; children: Child; actions?: Child }) {
   const t = tr(s);
@@ -53,7 +54,9 @@ export function AdminLayout({ s, title, section, notice, error, children, action
     ['texts', t('Texts'), '/admin/texts', <IconText />],
     ['usage', t('Usage'), '/admin/usage', <IconGauge />],
     ['account', t('Account'), '/admin/account', <IconUser />],
+    ['guide', t('Guide'), '/admin/guide', <IconHelp />],
   ];
+  const tour = s.admin?.tour;
   return (
     <AdminShell s={s} title={title}>
       <body class="admin">
@@ -64,7 +67,7 @@ export function AdminLayout({ s, title, section, notice, error, children, action
           </a>
           <nav class="side-nav" aria-label={t("Admin")}>
             {items.map(([key, label, href, icon]) => (
-              <a href={href} aria-current={section === key ? 'page' : undefined} class={MORE.includes(key) ? 'nav-more' : undefined}>
+              <a href={href} aria-current={section === key ? 'page' : undefined} class={MORE.includes(key) ? 'nav-more' : undefined} data-tour={`nav-${key}`}>
                 {icon}
                 <span>{label}</span>
                 {key === 'enquiries' && unread > 0 && <span class="nav-count" aria-label={t('{n} new', { n: unread })}>{unread > 99 ? '99+' : unread}</span>}
@@ -82,7 +85,14 @@ export function AdminLayout({ s, title, section, notice, error, children, action
         <main class="admin-main" id="main">
           <header class="admin-head">
             <h1>{title}</h1>
-            {actions && <div class="admin-actions">{actions}</div>}
+            <div class="admin-actions">
+              {actions}
+              {section !== 'guide' && (
+                <a class="btn btn-ghost help-link" href={`/admin/guide#${HELP_FOR[section] ?? 'start'}`} title={t('Help with this page')}>
+                  <IconHelp /> <span>{t('Help')}</span>
+                </a>
+              )}
+            </div>
           </header>
           {s.admin?.support && (
             <div class="alert alert-support" role="status">
@@ -94,6 +104,7 @@ export function AdminLayout({ s, title, section, notice, error, children, action
           {error && <div class="alert alert-err" role="alert">{error}</div>}
           {children}
         </main>
+        {tour && <TourData s={s} index={tour.index} mandatory={tour.mandatory} />}
       </body>
     </AdminShell>
   );
@@ -152,6 +163,41 @@ export function AuthPage({ s, mode, error, next, setup: setupMode }: { s: Settin
     </AdminShell>
   );
 }
+
+/** The tour, in the admin's language with the store's own words, for public/tour.js. */
+function TourData({ s, index, mandatory }: { s: Settings; index: number; mandatory: boolean }) {
+  const t = tr(s);
+  const lang = ui(s).lang;
+  const w = words(s) as unknown as Record<string, string>;
+  const data = {
+    index,
+    mandatory,
+    steps: tourSteps(!!s.admin?.hub).map((st) => ({
+      id: st.id, page: st.page, target: st.target ?? [], click: !!st.click,
+      title: fill(st.title[lang], w), text: fill(st.text[lang], w),
+    })),
+    labels: {
+      step: t('Step {n} of {total}'), next: t('Next'), back: t('Back'), finish: t('Finish'),
+      exit: t('Exit tour'), resume: t('Continue the tour'), tour: t('Admin tour'),
+      replaying: t('You are taking the tour again.'),
+      required: t('Finish this short tour to start using your admin. It only takes a couple of minutes.'),
+    },
+  };
+  // Safe inside <script>: no "</" can close it early.
+  const json = JSON.stringify(data).replace(/</g, '\\u003c');
+  return (
+    <>
+      {raw(`<script type="application/json" id="tour-data">${json}</script>`)}
+      <script src={`/tour.js?v=${ASSET_VERSION}`} defer></script>
+    </>
+  );
+}
+
+export const IconHelp = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" /><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6" /><circle cx="12" cy="17" r=".6" fill="currentColor" />
+  </svg>
+);
 
 const IconGauge = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

@@ -575,8 +575,6 @@ export function CategoriesPage({ s, categories, notice, error }: { s: Settings; 
   );
 }
 
-const PRESETS = ['#2E6A57', '#1F4E79', '#7A3E9D', '#B23A48', '#C26A1E', '#2B2B2B', '#0F7C8C', '#6B7F2A'];
-
 export function SettingsPage({ s, notice, error }: { s: Settings; notice?: string; error?: string }) {
   const t = tr(s);
   const m = s.contactMethods;
@@ -636,23 +634,7 @@ export function SettingsPage({ s, notice, error }: { s: Settings; notice?: strin
             <span>{t('Tagline')}</span>
             <input name="tagline" maxlength={120} value={s.tagline} />
           </label>
-          <div class="field">
-            <span>{t('Theme colour')}</span>
-            <div class="swatches" role="radiogroup" aria-label={t('Preset colours')}>
-              {PRESETS.map((c) => (
-                <button type="button" class="swatch" style={`--c:${c}`} data-swatch={c} aria-label={t('Use {colour}', { colour: c })} aria-pressed={c.toLowerCase() === s.themeColor.toLowerCase() ? 'true' : 'false'}></button>
-              ))}
-              <label class="swatch swatch-custom" title={t('Pick any colour')}>
-                <input type="color" name="themeColor" value={s.themeColor} data-theme-input aria-label={t('Custom colour')} />
-              </label>
-              <code data-theme-value>{s.themeColor}</code>
-            </div>
-            <div class="theme-preview" aria-hidden="true">
-              <span class="btn btn-brand">{t('Search')}</span>
-              <span class="chip" aria-current="true">{t('Selected')}</span>
-              <span class="link">{t('Text link')}</span>
-            </div>
-          </div>
+          <p class="muted small">{t.rich('Colour, fonts and layout are on the {link} page.', { link: <a class="link" href="/admin/appearance">{t('Appearance')}</a> })}</p>
           <label class="field">
             <span>{t('Home page headline')}</span>
             <input name="heroTitle" maxlength={100} value={s.heroTitle} placeholder={s.storeName} />
@@ -841,6 +823,8 @@ export function AccountPage({ s, email, notice, error }: { s: Settings; email: s
         <h2>{t('More')}</h2>
         <ul class="todo">
           <li><a href="/admin/categories">{t('Categories')}</a></li>
+          <li><a href="/admin/appearance">{t('Appearance')}</a></li>
+          <li><a href="/admin/texts">{t('Texts')}</a></li>
           <li><a href="/admin/usage">{t('Usage')}</a></li>
           <li><a href="/admin/settings">{t('Store settings')}</a></li>
         </ul>

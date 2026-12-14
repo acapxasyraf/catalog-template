@@ -352,10 +352,14 @@ async function makeImage(browser, svgUrl, size, file) {
   await a.goto(BASE + '/admin/settings', { waitUntil: 'networkidle' });
   await a.setInputFiles('[data-logo-input]', logo);
   await a.waitForFunction(() => document.querySelector('[data-icon="512"]').files.length === 1);
-  await a.click('[data-swatch="#1F4E79"]');
   await shot(a, 'desktop', '17b-admin-settings-branding-preview', { full: false });
   await Promise.all([a.waitForNavigation(), a.click('.form-settings button[type=submit]')]);
   assert(a.url().includes('/admin/settings'), 'Settings saved');
+  // The theme colour lives on the Appearance page.
+  await a.goto(BASE + '/admin/appearance', { waitUntil: 'networkidle' });
+  await a.click('[data-swatch="#1F4E79"]');
+  await Promise.all([a.waitForNavigation(), a.click('.look-form button[type=submit]')]);
+  assert((await a.textContent('.alert')).includes('Appearance saved'), 'Theme colour saved on the Appearance page');
   await pub.goto(BASE + '/', { waitUntil: 'networkidle' });
   const brand = await pub.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--brand').trim());
   assert(brand.toLowerCase() === '#1f4e79', `Store uses the new theme colour (${brand})`);
@@ -583,6 +587,108 @@ async function makeImage(browser, svgUrl, size, file) {
     assert(media.ok() && media.headers()['cache-control'].includes('immutable'), 'Photos are served with a long cache lifetime');
   }
 
+  log('\n# Appearance');
+  const pub2 = await desktop.newPage();
+  {
+    const pub = pub2;
+    const { execFileSync } = require('child_process');
+    const d1 = (sql) => execFileSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--local', '--command', sql], { cwd: path.join(__dirname, '..'), stdio: 'pipe' });
+    const frameAttr = (k) => a.evaluate((k) => document.querySelector('[data-preview]').contentDocument.documentElement.getAttribute(k), k);
+    await a.goto(BASE + '/admin/appearance', { waitUntil: 'networkidle' });
+    await a.waitForFunction(() => document.querySelector('[data-preview]').contentDocument?.querySelector('.hero'));
+    await shot(a, 'desktop', '24-admin-appearance', { full: false });
+    await a.click('button:has-text("Showroom (dark)")');
+    await a.waitForTimeout(300);
+    assert((await frameAttr('data-bg')) === 'dark' && (await frameAttr('data-hero')) === 'banner', 'A style changes the preview at once, before saving');
+    const before = await (await pub.request.get(BASE + '/')).text();
+    assert(before.includes('data-bg="light"'), 'Visitors still see the saved look while choosing');
+    // Sections: About the seller first, Featured hidden.
+    await a.click('[data-sections] li[data-id="seller"] [data-move="-1"]');
+    await a.click('[data-sections] li[data-id="seller"] [data-move="-1"]');
+    await a.uncheck('[data-sections] input[type=checkbox][value="featured"]');
+    await a.waitForTimeout(200);
+    const previewOrder = await a.evaluate(() => [...document.querySelector('[data-preview]').contentDocument.querySelectorAll('[data-section]')].map((e) => e.dataset.section + (e.hidden ? '-' : '')).join(' '));
+    assert(previewOrder === 'seller featured- latest', `Preview reorders and hides sections (${previewOrder})`);
+    await a.setInputFiles('[data-banner-input]', photo);
+    await a.waitForTimeout(400);
+    await shot(a, 'desktop', '24b-admin-appearance-preview', { full: false });
+    await a.click('[data-preview-device="computer"]');
+    await a.waitForTimeout(400);
+    await shot(a, 'desktop', '24c-admin-appearance-computer', { full: false });
+    await Promise.all([a.waitForNavigation(), a.click('.look-form button[type=submit]')]);
+    assert((await a.textContent('.alert')).includes('Appearance saved'), 'Appearance saved');
+    await pub.goto(BASE + '/', { waitUntil: 'networkidle' });
+    const look = await pub.evaluate(() => ({
+      bg: document.documentElement.dataset.bg, hero: document.documentElement.dataset.hero,
+      banner: document.querySelector('.hero-banner')?.getAttribute('src') || '',
+      order: [...document.querySelectorAll('[data-section]')].map((e) => e.dataset.section + (e.hidden ? '-' : '')).join(' '),
+      body: getComputedStyle(document.body).backgroundColor, font: getComputedStyle(document.querySelector('h1')).fontFamily,
+    }));
+    assert(look.bg === 'dark' && look.body === 'rgb(18, 22, 21)', `Store uses the dark background (${look.body})`);
+    assert(look.hero === 'banner' && look.banner.startsWith('/media/brand/'), `Home page top shows the uploaded banner (${look.banner})`);
+    assert(look.order === 'seller featured- latest', `Home sections follow the chosen order (${look.order})`);
+    assert(look.font.includes('Barlow Condensed'), `Headings use the chosen fonts (${look.font})`);
+    const preloads = await pub.$$eval('link[rel=preload][as=font]', (l) => l.map((x) => x.getAttribute('href')));
+    assert(preloads.every((h) => h.includes('barlow')), `Only the chosen fonts are preloaded (${preloads.join(', ')})`);
+    await shot(pub, 'desktop', '01e-home-showroom', { full: false });
+    await pub.goto(BASE + '/products', { waitUntil: 'networkidle' });
+    const ratio = await pub.$eval('.card-img', (e) => (e.getBoundingClientRect().width / e.getBoundingClientRect().height).toFixed(2));
+    assert(ratio === '1.78', `Listing photos use the wide shape (${ratio})`);
+    await shot(pub, 'desktop', '03e-products-showroom', { full: false });
+    const mp = await mobile.newPage();
+    await mp.goto(BASE + '/', { waitUntil: 'networkidle' });
+    assert(!(await mp.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), 'Dark banner home page fits a phone screen');
+    await shot(mp, 'mobile', '01e-home-showroom', { full: false });
+    // A second look: Boutique with the compact list, one per row on phones.
+    await a.goto(BASE + '/admin/appearance', { waitUntil: 'networkidle' });
+    await a.click('button:has-text("Boutique")');
+    await a.check('input[name=card][value=list]');
+    await a.check('input[name=colsMobile][value="1"]');
+    await Promise.all([a.waitForNavigation(), a.click('.look-form button[type=submit]')]);
+    await pub.goto(BASE + '/products', { waitUntil: 'networkidle' });
+    const cols = await pub.$eval('.grid', (g) => getComputedStyle(g).gridTemplateColumns.split(' ').length);
+    const row = await pub.$eval('.grid .card', (c) => getComputedStyle(c).flexDirection);
+    assert(cols === 2 && row === 'row', `Compact list: two columns of rows on a computer (${cols}, ${row})`);
+    await shot(pub, 'desktop', '03f-products-list', { full: false });
+    await mp.goto(BASE + '/products', { waitUntil: 'networkidle' });
+    assert(!(await mp.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), 'Compact list fits a phone screen');
+    await shot(mp, 'mobile', '03f-products-list', { full: false });
+    await mp.close();
+    // Back to the standard look for the remaining screenshots.
+    d1("UPDATE settings SET value = json_remove(value, '$.appearance') WHERE key = 'store'");
+    const plain = await (await pub.request.get(BASE + '/')).text();
+    assert(plain.includes('data-hero="photos"') && plain.includes('data-bg="light"'), 'Removing the appearance falls back to the standard look');
+  }
+
+  log('\n# Texts');
+  {
+    const pub = pub2;
+    await a.goto(BASE + '/admin/texts?q=just+added', { waitUntil: 'networkidle' });
+    assert((await a.locator('.text-row').count()) === 1, 'Search finds the "Just added" heading');
+    await a.fill('.text-row input[name^="en_"]', 'Fresh arrivals');
+    await a.fill('.text-row input[name^="ms_"]', 'Baru masuk');
+    await Promise.all([a.waitForNavigation(), a.click('button:has-text("Save texts")')]);
+    assert((await a.textContent('.alert')).includes('Texts saved'), 'Texts saved');
+    await a.goto(BASE + '/admin/texts?q=Browse+all', { waitUntil: 'networkidle' });
+    await a.fill('.text-row input[name^="en_"]', 'See all {cars}');
+    await a.click('button:has-text("Save texts")');
+    await a.waitForLoadState('networkidle');
+    assert((await a.textContent('.alert-err')).includes('{cars}'), 'A {word} the text cannot fill in is refused');
+    const en = await (await pub.request.get(BASE + '/')).text();
+    const ms = await (await pub.request.get(BASE + '/ms')).text();
+    assert(en.includes('Fresh arrivals') && !en.includes('>Just added<'), 'Store shows the new English wording');
+    assert(ms.includes('Baru masuk'), 'Malay pages show the new Malay wording');
+    await a.goto(BASE + '/admin/texts?changed=1', { waitUntil: 'networkidle' });
+    assert((await a.locator('.text-row').count()) === 1, '"Only changed" lists the changed text');
+    await shot(a, 'desktop', '25-admin-texts');
+    await a.goto(BASE + '/admin/appearance', { waitUntil: 'networkidle' });
+    assert((await a.textContent('[data-sections]')).includes('Just added'), 'Admin pages keep the standard wording');
+    await a.goto(BASE + '/admin/texts', { waitUntil: 'networkidle' });
+    a.once('dialog', (d) => d.accept());
+    await Promise.all([a.waitForNavigation(), a.click('.texts-reset button')]);
+    assert((await (await pub.request.get(BASE + '/')).text()).includes('>Just added<'), 'Reset puts the standard wording back');
+  }
+
   // ---------- Admin (mobile) ----------
   log('\n# Admin (mobile)');
   const m = await mobile.newPage();
@@ -607,6 +713,8 @@ async function makeImage(browser, svgUrl, size, file) {
     ['18-admin-account', '/admin/account'],
     ['22-admin-inbox', '/admin/enquiries?days=0'],
     ['23-admin-usage', '/admin/usage'],
+    ['24-admin-appearance', '/admin/appearance'],
+    ['25-admin-texts', '/admin/texts'],
   ]) {
     await m.goto(BASE + url, { waitUntil: 'networkidle' });
     await shot(m, 'mobile', name);

@@ -21,7 +21,7 @@ site.get('/', async (c) => {
   const s = c.get('settings');
   const db = c.env.DB;
   const [featured, latest, categories, total] = await Promise.all([
-    featuredProducts(db, 8),
+    featuredProducts(db, 10),
     newestProducts(db, 8, true),
     listCategories(db),
     publishedCount(db),

@@ -1,17 +1,17 @@
 import { raw } from 'hono/html';
 import type { Child } from 'hono/jsx';
 import type { Settings } from '../../lib/types';
-import { IconBox, IconExternal, IconGrid, IconLogout, IconMail, IconSettings, IconTag, IconUser } from '../icons';
+import { IconBox, IconExternal, IconGrid, IconLogout, IconMail, IconPalette, IconSettings, IconTag, IconText, IconUser } from '../icons';
 import { ASSET_VERSION, Monogram, themeStyle } from '../site/layout';
 import { words } from '../../lib/wording';
 import { clientTextsJson, tr, ui, type T } from '../../lib/i18n';
 import { BLOCK_AT, level, worst, type Meter } from '../../lib/usage';
 
-type Section = 'dashboard' | 'products' | 'enquiries' | 'categories' | 'settings' | 'usage' | 'account';
+type Section = 'dashboard' | 'products' | 'enquiries' | 'categories' | 'settings' | 'appearance' | 'texts' | 'usage' | 'account';
 
 export function AdminShell({ s, title, children }: { s: Settings; title: string; children: Child }) {
   const lang = ui(s).lang;
-  const clientTexts = clientTextsJson(lang);
+  const clientTexts = clientTextsJson(s);
   return (
     <>
       {raw('<!DOCTYPE html>')}
@@ -35,6 +35,9 @@ export function AdminShell({ s, title, children }: { s: Settings; title: string;
   );
 }
 
+/** Menu items that only show in the side menu on a computer; on phones they are under Account → More. */
+const MORE: Section[] = ['categories', 'appearance', 'texts', 'usage'];
+
 export function AdminLayout({ s, title, section, notice, error, children, actions }: { s: Settings; title: string; section: Section; notice?: string; error?: string; children: Child; actions?: Child }) {
   const t = tr(s);
   const unread = s.admin?.unread ?? 0;
@@ -46,6 +49,8 @@ export function AdminLayout({ s, title, section, notice, error, children, action
     ['enquiries', t('Enquiries'), '/admin/enquiries', <IconMail />],
     ['categories', t('Categories'), '/admin/categories', <IconTag />],
     ['settings', t('Store settings'), '/admin/settings', <IconSettings />],
+    ['appearance', t('Appearance'), '/admin/appearance', <IconPalette />],
+    ['texts', t('Texts'), '/admin/texts', <IconText />],
     ['usage', t('Usage'), '/admin/usage', <IconGauge />],
     ['account', t('Account'), '/admin/account', <IconUser />],
   ];
@@ -59,7 +64,7 @@ export function AdminLayout({ s, title, section, notice, error, children, action
           </a>
           <nav class="side-nav" aria-label={t("Admin")}>
             {items.map(([key, label, href, icon]) => (
-              <a href={href} aria-current={section === key ? 'page' : undefined} class={key === 'categories' || key === 'usage' ? 'nav-more' : undefined}>
+              <a href={href} aria-current={section === key ? 'page' : undefined} class={MORE.includes(key) ? 'nav-more' : undefined}>
                 {icon}
                 <span>{label}</span>
                 {key === 'enquiries' && unread > 0 && <span class="nav-count" aria-label={t('{n} new', { n: unread })}>{unread > 99 ? '99+' : unread}</span>}

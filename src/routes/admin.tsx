@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { createSession, currentUser, destroySession, hashPassword, requireAdmin, sameOrigin, verifyPassword } from '../lib/auth';
 import { COLUMNS, exportRow, parseCsv, planImport, toCsv, type PlannedRow } from '../lib/csv';
 import { enquiryStats, exportInbox, listInbox, markAllDone, productEnquiryStats, unreadCount, updateEnquiry, type InboxFilters } from '../lib/enquiries';
-import { isLang, tr } from '../lib/i18n';
+import { defaultText, isLang, tr } from '../lib/i18n';
 import { isStale, refreshUsage, uploadsBlocked, type UsageSnapshot } from '../lib/usage';
 import { deleteImage, deleteUnusedImages, fetchImage, putImage, UserError } from '../lib/media';
 import {
@@ -18,6 +18,9 @@ import { AuthPage } from '../views/admin/layout';
 import { AccountPage, CategoriesPage, Dashboard, ProductForm, ProductsList, SettingsPage } from '../views/admin/pages';
 import { ImportPage, ImportPreview } from '../views/admin/import';
 import { InboxPage, UsagePage } from '../views/admin/inbox';
+import { AppearancePage } from '../views/admin/appearance';
+import { STORE_TEXTS, TextsPage, placeholders, storeLangs, type TextFilters } from '../views/admin/texts';
+import { normalizeAppearance } from '../lib/appearance';
 
 export const admin = new Hono<AppEnv>();
 type C = Context<AppEnv>;
@@ -51,6 +54,8 @@ function notice(c: C) {
     case 'enq_done': return t('Marked {n} as handled.', { n: count });
     case 'guard': return t('Guard setting saved.');
     case 'checked': return t('Usage checked.');
+    case 'look': return t('Appearance saved. Your store now looks like the preview.');
+    case 'texts': return t('Texts saved.');
     default: return undefined;
   }
 }
@@ -768,6 +773,115 @@ admin.post('/settings', async (c) => {
   }
   await saveSettings(c.env.DB, next);
   return c.redirect('/admin/settings?n=settings');
+});
+
+/* ------------------------------------------------------------------ */
+/* Appearance                                                          */
+/* ------------------------------------------------------------------ */
+
+async function sampleSlug(db: D1Database) {
+  return (await db.prepare('SELECT slug FROM products WHERE published = 1 ORDER BY featured DESC, updated_at DESC LIMIT 1').first<{ slug: string }>())?.slug;
+}
+
+admin.get('/appearance', async (c) => {
+  const s = c.get('settings');
+  return c.html(<AppearancePage s={s} sampleSlug={await sampleSlug(c.env.DB)} uploadsBlocked={!!uploadsBlocked(s.admin?.usage, s.usageGuard)} notice={notice(c)} />);
+});
+
+admin.post('/appearance', async (c) => {
+  const prev = c.get('settings');
+  const body = await c.req.parseBody({ all: true });
+  const one = (k: string) => String(asArray(body[k] as string | string[])[0] ?? '');
+  const on = new Set(asArray(body.sec_on as string | string[]).map(String));
+  const next: Settings = {
+    ...prev,
+    themeColor: isHexColor(one('themeColor')) ? one('themeColor').toUpperCase() : prev.themeColor,
+    appearance: normalizeAppearance({
+      font: one('font'),
+      shape: one('shape'),
+      background: one('background'),
+      cols: one('cols'),
+      colsMobile: one('colsMobile'),
+      card: one('card'),
+      photo: one('photo'),
+      hero: one('hero'),
+      bannerKey: prev.appearance.bannerKey,
+      chips: !!one('chips'),
+      sections: asArray(body.sec as string | string[]).map((id) => ({ id: String(id), on: on.has(String(id)) })),
+    }),
+  };
+  try {
+    if (one('remove_banner')) {
+      await deleteImage(c.env, prev.appearance.bannerKey);
+      next.appearance.bannerKey = '';
+    }
+    const file = asArray(body.banner as File | File[])[0];
+    if (hasFiles(file)) {
+      assertUploadsAllowed(c);
+      const key = await putImage(c.env, file, 'brand');
+      if (key) {
+        if (next.appearance.bannerKey) await deleteImage(c.env, next.appearance.bannerKey);
+        next.appearance.bannerKey = key;
+      }
+    }
+  } catch (e) {
+    if (e instanceof UserError) return c.html(<AppearancePage s={next} sampleSlug={await sampleSlug(c.env.DB)} error={e.say(tr(next))} />, 400);
+    throw e;
+  }
+  await saveSettings(c.env.DB, next);
+  return c.redirect('/admin/appearance?n=look');
+});
+
+/* ------------------------------------------------------------------ */
+/* Texts: the seller's own wording for store texts                     */
+/* ------------------------------------------------------------------ */
+
+function textFilters(c: C): TextFilters {
+  return { q: (c.req.query('q') ?? '').trim().slice(0, 80), area: c.req.query('area') ?? '', changed: c.req.query('changed') === '1', page: clampInt(c.req.query('page'), 1, 99, 1) };
+}
+
+admin.get('/texts', (c) => c.html(<TextsPage s={c.get('settings')} filters={textFilters(c)} notice={notice(c)} />));
+
+admin.post('/texts', async (c) => {
+  const prev = c.get('settings');
+  const t = tr(prev);
+  const body = await c.req.parseBody({ all: true });
+  const texts = { en: { ...(prev.texts.en ?? {}) }, ms: { ...(prev.texts.ms ?? {}) } };
+  const problems: string[] = [];
+  for (const raw of asArray(body.i as string | string[])) {
+    const entry = STORE_TEXTS[Number(raw)];
+    if (!entry) continue;
+    const allowed = new Set(placeholders(entry.text).map((p) => p.toLowerCase()));
+    for (const lang of storeLangs(prev)) {
+      const v = String(asArray(body[`${lang}_${raw}`] as string | string[])[0] ?? '').trim().slice(0, 400);
+      const own = texts[lang];
+      if (!v || v === defaultText(lang, entry.text)) {
+        delete own[entry.text];
+        continue;
+      }
+      const unknown = placeholders(v).filter((p) => !allowed.has(p.toLowerCase()));
+      if (unknown.length) {
+        problems.push(t('“{text}” has {unknown}, which this text cannot fill in.', { text: v, unknown: unknown.map((u) => `{${u}}`).join(', ') }));
+        continue;
+      }
+      own[entry.text] = v;
+    }
+  }
+  const next: Settings = { ...prev, texts };
+  await saveSettings(c.env.DB, next);
+  const back = String(asArray(body.back as string | string[])[0] ?? '');
+  const to = back.startsWith('/admin/texts') ? back : '/admin/texts';
+  if (problems.length) {
+    const u = new URL(to, 'http://x');
+    return c.html(<TextsPage s={next} filters={{ q: u.searchParams.get('q') ?? '', area: u.searchParams.get('area') ?? '', changed: u.searchParams.get('changed') === '1', page: Number(u.searchParams.get('page')) || 1 }} error={[t('The other texts were saved. These were not:'), ...problems].join(' ')} />, 400);
+  }
+  return c.redirect(`${to}${to.includes('?') ? '&' : '?'}n=texts`);
+});
+
+admin.post('/texts/reset', async (c) => {
+  const prev = c.get('settings');
+  await saveSettings(c.env.DB, { ...prev, texts: { en: {}, ms: {} } });
+  return c.redirect('/admin/texts?n=texts');
 });
 
 admin.get('/account', (c) => c.html(<AccountPage s={c.get('settings')} email={c.get('user').email} notice={notice(c)} />));

@@ -41,6 +41,7 @@ app.use('*', async (c, next) => {
       base: sitePage && lang !== s.language ? `/${lang}` : '',
       path: url.pathname + url.search,
       other: s.languageSwitch ? (s.language === 'en' ? 'ms' : 'en') : null,
+      site: sitePage,
     };
     c.set('settings', s);
   }

@@ -193,6 +193,118 @@
     }));
   }
 
+
+  // ----- Appearance: live preview in the store frame -----
+  const lookForm = $('[data-look-form]');
+  if (lookForm) {
+    const frame = $('[data-preview]');
+    const box = $('[data-preview-frame]');
+    const bgHex = JSON.parse(lookForm.dataset.bgHex || '{}');
+    let bannerUrl = '';
+    const val = (name) => (lookForm.elements[name]?.value ?? '');
+    const look = () => ({
+      'data-font': val('font'), 'data-shape': val('shape'), 'data-bg': val('background'),
+      'data-cols': val('cols'), 'data-cols-m': val('colsMobile'), 'data-card': val('card'),
+      'data-photo': val('photo'), 'data-hero': val('hero'), 'data-chips': lookForm.elements.chips.checked ? 'on' : 'off',
+    });
+    const luminance = (hex) => {
+      const n = parseInt(hex.slice(1), 16);
+      const lin = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+      return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+    };
+    const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    // Mirrors appearanceAttrs() in src/lib/appearance.ts and the theme style in the site layout.
+    const applyLook = () => {
+      const doc = frame?.contentDocument;
+      const brand = val('themeColor');
+      const warn = $('[data-contrast-warn]');
+      if (warn && bgHex[val('background')]) warn.hidden = contrast(brand, bgHex[val('background')]) >= 1.8;
+      if (!doc?.documentElement) return;
+      const root = doc.documentElement;
+      Object.entries(look()).forEach(([k, v]) => root.setAttribute(k, v));
+      root.style.setProperty('--brand', brand);
+      root.style.setProperty('--on-brand', getComputedStyle(document.documentElement).getPropertyValue('--on-brand'));
+      // Home page sections: order and visibility.
+      const order = $$('[data-sections] li').map((li) => [li.dataset.id, $('input[type=checkbox]', li).checked]);
+      const first = doc.querySelector('[data-section]');
+      if (first) {
+        const parent = first.parentElement;
+        const footer = [...parent.children].find((el) => !el.matches('.hero, [data-section]') && el.previousElementSibling?.matches('[data-section]'));
+        order.forEach(([id, on]) => {
+          const el = parent.querySelector(`[data-section="${id}"]`);
+          if (!el) return;
+          el.hidden = !on;
+          parent.insertBefore(el, footer || null);
+        });
+      }
+      if (bannerUrl) {
+        let img = doc.querySelector('.hero-banner');
+        const hero = doc.querySelector('.hero');
+        if (!img && hero) { img = doc.createElement('img'); img.className = 'hero-banner'; img.alt = ''; hero.prepend(img); }
+        if (img) { img.loading = 'eager'; img.src = bannerUrl; }
+      }
+    };
+    lookForm.addEventListener('input', applyLook);
+    lookForm.addEventListener('change', applyLook);
+    lookForm.addEventListener('click', (e) => {
+      const preset = e.target.closest('[data-look-preset]');
+      if (preset) {
+        Object.entries(JSON.parse(preset.dataset.lookPreset)).forEach(([name, v]) => {
+          const r = lookForm.querySelector(`input[name="${name}"][value="${v}"]`);
+          if (r) r.checked = true;
+        });
+      }
+      const move = e.target.closest('[data-move]');
+      if (move) {
+        const li = move.closest('li');
+        const sib = Number(move.dataset.move) < 0 ? li.previousElementSibling : li.nextElementSibling;
+        if (sib) Number(move.dataset.move) < 0 ? sib.before(li) : sib.after(li);
+        move.focus();
+      }
+      // Swatches change the colour input without an input event.
+      requestAnimationFrame(applyLook);
+    });
+    $('[data-banner-input]')?.addEventListener('change', (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      bannerUrl = URL.createObjectURL(f);
+      const pv = $('[data-banner-preview]');
+      pv.innerHTML = '';
+      const img = document.createElement('img');
+      img.src = bannerUrl; img.alt = '';
+      pv.append(img);
+      const hero = lookForm.querySelector('input[name="hero"][value="banner"]');
+      if (hero) hero.checked = true;
+      applyLook();
+    });
+    // The frame keeps the chosen look when it moves to another page.
+    frame?.addEventListener('load', () => {
+      const doc = frame.contentDocument;
+      // Links inside the preview stay inside the preview, without visitor counts or the install prompt.
+      doc?.addEventListener('click', (e) => { const a = e.target.closest('a[target=_blank]'); if (a) e.preventDefault(); });
+      applyLook();
+    });
+    $$('[data-preview-page]').forEach((b) => b.addEventListener('click', () => {
+      $$('[data-preview-page]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      frame.src = b.dataset.previewPage;
+    }));
+    // "Computer" shows a 1280-pixel-wide page scaled down to fit.
+    const fit = () => {
+      if (box.dataset.device !== 'computer') { frame.style.transform = ''; frame.style.width = ''; frame.style.height = ''; return; }
+      const scale = Math.min(1, box.clientWidth / 1280);
+      frame.style.width = '1280px';
+      frame.style.height = `${Math.round(box.clientHeight / scale)}px`;
+      frame.style.transform = `scale(${scale})`;
+    };
+    $$('[data-preview-device]').forEach((b) => b.addEventListener('click', () => {
+      $$('[data-preview-device]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      box.dataset.device = b.dataset.previewDevice;
+      fit();
+    }));
+    addEventListener('resize', fit);
+    applyLook();
+  }
+
   // ----- Confirmations -----
   $$('form[data-confirm]').forEach((f) => f.addEventListener('submit', (e) => { if (!confirm(f.dataset.confirm)) e.preventDefault(); }));
   $$('[data-confirm-click]').forEach((b) => b.addEventListener('click', (e) => { if (!confirm(b.dataset.confirmClick)) e.preventDefault(); }));

@@ -1,6 +1,7 @@
 import type { Settings } from './types';
 import { DEFAULT_SETTINGS } from './types';
 import { WORDING_PRESETS, presetForEnglish } from './wording';
+import { normalizeAppearance } from './appearance';
 
 const LEGACY_WORDING: Partial<Settings> = WORDING_PRESETS.find((p) => p.id === 'products')!.wording;
 
@@ -28,6 +29,8 @@ export async function getSettings(db: D1Database): Promise<Settings> {
     availabilityLabelsMs: { ...DEFAULT_SETTINGS.availabilityLabelsMs, ...(malay.availabilityLabelsMs ?? {}), ...(stored.availabilityLabelsMs ?? {}) },
     secondary: { ...DEFAULT_SETTINGS.secondary, ...(stored.secondary ?? {}) },
     watermark: { ...DEFAULT_SETTINGS.watermark, ...(stored.watermark ?? {}) },
+    appearance: normalizeAppearance(stored.appearance),
+    texts: { en: { ...(stored.texts?.en ?? {}) }, ms: { ...(stored.texts?.ms ?? {}) } },
     ui: undefined,
     admin: undefined,
   };

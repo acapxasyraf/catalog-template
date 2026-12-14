@@ -1,5 +1,6 @@
 import { msg, type Lang, type Ui } from './i18n';
 import type { UsageSnapshot } from './usage';
+import { DEFAULT_APPEARANCE, type Appearance } from './appearance';
 import { DEFAULT_WORDING, DEFAULT_WORDING_MS, type Availability } from './wording';
 
 export type Env = {
@@ -65,6 +66,10 @@ export type Settings = {
   watermark: { enabled: boolean; mode: 'logo' | 'text'; position: 'br' | 'bl' | 'tr' | 'tl' | 'c'; text: string };
   /** Refuse new uploads when Cloudflare's free allowance is nearly used up. */
   usageGuard: boolean;
+  /** Fonts, shapes, background, listing layout and home page sections. */
+  appearance: Appearance;
+  /** The seller's own wording for site texts, per language: English text (the key) → their version. */
+  texts: Partial<Record<Lang, Record<string, string>>>;
   /** Per-request language context. Never saved. */
   ui?: Ui;
   /** Admin pages only: latest free-tier check and new-enquiry count. Never saved. */
@@ -108,6 +113,8 @@ export const DEFAULT_SETTINGS: Settings = {
   secondary: { tagline: '', heroTitle: '', heroText: '', about: '', messageTemplate: '' },
   watermark: { enabled: false, mode: 'text', position: 'br', text: '' },
   usageGuard: true,
+  appearance: DEFAULT_APPEARANCE,
+  texts: {},
 };
 
 export type Category = { id: number; name: string; slug: string; sort: number; count?: number };

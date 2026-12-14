@@ -32,10 +32,12 @@ export type Ui = {
   path: string;
   /** The other language when the store offers the switch, else null. */
   other: Lang | null;
+  /** A store page (not admin): the seller's own wording applies. */
+  site?: boolean;
 };
 
 /** Anything that carries the page language: the settings object, usually. */
-export type LangSource = { ui?: Ui; language?: Lang };
+export type LangSource = { ui?: Ui; language?: Lang; texts?: Partial<Record<Lang, Record<string, string>>> };
 
 export function ui(s: LangSource): Ui {
   return s.ui ?? { lang: s.language ?? 'en', main: s.language ?? 'en', base: '', path: '/', other: null };
@@ -50,30 +52,50 @@ export type T = ((text: string, vars?: object) => string) & {
   rich: (text: string, vars: Record<string, unknown>) => unknown[];
 };
 
-const cache = new Map<Lang, T>();
-
-export function translator(lang: Lang): T {
-  const hit = cache.get(lang);
-  if (hit) return hit;
-  const dict = DICTS[lang];
+function make(lookup: (text: string) => string): T {
   const t = ((text: string, vars?: object) => {
-    const out = dict[text] ?? text;
+    const out = lookup(text);
     if (!vars) return out;
     const v = vars as Record<string, unknown>;
     return out.replace(/\{(\w+)\}/g, (m, k) => (typeof v[k] === 'string' || typeof v[k] === 'number' ? String(v[k]) : m));
   }) as T;
   t.rich = (text, vars) =>
-    (dict[text] ?? text).split(/(\{\w+\})/).filter(Boolean).map((part) => {
+    lookup(text).split(/(\{\w+\})/).filter(Boolean).map((part) => {
       const k = /^\{(\w+)\}$/.exec(part)?.[1];
       return k && k in vars ? vars[k] : part;
     });
+  return t;
+}
+
+const cache = new Map<Lang, T>();
+
+/** The template's own translation for a language, without the seller's wording. */
+export function translator(lang: Lang): T {
+  const hit = cache.get(lang);
+  if (hit) return hit;
+  const dict = DICTS[lang];
+  const t = make((text) => dict[text] ?? text);
   cache.set(lang, t);
   return t;
 }
 
-/** Translator for the page being rendered. */
+/** The template's wording of a text in a language (what the seller's version replaces). */
+export const defaultText = (lang: Lang, text: string) => DICTS[lang][text] ?? text;
+
+const custom = new WeakMap<Record<string, string>, T>();
+
+/** Translator for the page being rendered. On store pages the seller's own wording (Texts page) wins. */
 export function tr(s: LangSource): T {
-  return translator(ui(s).lang);
+  const u = ui(s);
+  const own = u.site ? s.texts?.[u.lang] : undefined;
+  if (!own || !Object.keys(own).length) return translator(u.lang);
+  let t = custom.get(own);
+  if (!t) {
+    const dict = DICTS[u.lang];
+    t = make((text) => own[text] || dict[text] || text);
+    custom.set(own, t);
+  }
+  return t;
 }
 
 /** A site path in the page's language: href(s, '/products') is "/ms/products" on a Malay page. */
@@ -100,7 +122,7 @@ export function storeText(s: Settings, key: StoreTextKey): string {
     if (alt) return alt;
   }
   // The template's own default texts (the starting tagline) are in the dictionary; the seller's are not.
-  return translator(u.lang)(s[key]);
+  return tr(s)(s[key]);
 }
 
 /** Splits "/ms/products" into ["ms", "/products"]; returns null when there is no language prefix. */
@@ -116,11 +138,12 @@ export const CLIENT_TEXTS = [
   msg('The import stopped.'), msg('Lost the connection. Rows saved so far are kept; upload the file again to finish.'), msg('Saved {done} of {total} rows'), msg('{n} selected'),
 ];
 
-/** The page's translations of CLIENT_TEXTS, as an inline JSON script for app.js and admin.js; null in English. */
-export function clientTextsJson(lang: Lang): string | null {
-  if (lang === 'en') return null;
-  const t = translator(lang);
-  const json = JSON.stringify(Object.fromEntries(CLIENT_TEXTS.map((k) => [k, t(k)])));
+/** The page's wording of CLIENT_TEXTS, as an inline JSON script for app.js and admin.js; null when nothing differs. */
+export function clientTextsJson(s: LangSource): string | null {
+  const t = tr(s);
+  const entries = CLIENT_TEXTS.map((k) => [k, t(k)] as const).filter(([k, v]) => k !== v);
+  if (!entries.length) return null;
+  const json = JSON.stringify(Object.fromEntries(entries));
   return `<script type="application/json" id="i18n">${json.replace(/</g, '\\u003c')}</script>`;
 }
 

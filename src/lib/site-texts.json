@@ -1,0 +1,450 @@
+[
+ {
+  "text": "Skip to content",
+  "area": "header"
+ },
+ {
+  "text": "{store} home",
+  "area": "header"
+ },
+ {
+  "text": "Search {many}",
+  "area": "header"
+ },
+ {
+  "text": "Main",
+  "area": "header"
+ },
+ {
+  "text": "All {many}",
+  "area": "header"
+ },
+ {
+  "text": "About the seller",
+  "area": "header"
+ },
+ {
+  "text": "Install app",
+  "area": "header"
+ },
+ {
+  "text": "Get in touch",
+  "area": "header"
+ },
+ {
+  "text": "Use it like an app",
+  "area": "header"
+ },
+ {
+  "text": "Add this catalog to your home screen for quick access, even with a weak connection.",
+  "area": "header"
+ },
+ {
+  "text": "On iPhone: tap Share, then “Add to Home Screen”.",
+  "area": "header"
+ },
+ {
+  "text": "Seller login",
+  "area": "header"
+ },
+ {
+  "text": "Quick navigation",
+  "area": "header"
+ },
+ {
+  "text": "Home",
+  "area": "header"
+ },
+ {
+  "text": "Browse",
+  "area": "header"
+ },
+ {
+  "text": "Search",
+  "area": "header"
+ },
+ {
+  "text": "Seller",
+  "area": "header"
+ },
+ {
+  "text": "Featured",
+  "area": "home"
+ },
+ {
+  "text": "See everything",
+  "area": "home"
+ },
+ {
+  "text": "Just added",
+  "area": "home"
+ },
+ {
+  "text": "Newest first",
+  "area": "home"
+ },
+ {
+  "text": "Browse all {count}",
+  "area": "home"
+ },
+ {
+  "text": "Browse all {many}",
+  "area": "home"
+ },
+ {
+  "text": "Sold by {store}",
+  "area": "home"
+ },
+ {
+  "text": "More about the seller",
+  "area": "home"
+ },
+ {
+  "text": "Search {count}",
+  "area": "home"
+ },
+ {
+  "text": "Categories",
+  "area": "home"
+ },
+ {
+  "text": "Pages",
+  "area": "listings"
+ },
+ {
+  "text": "Previous",
+  "area": "listings"
+ },
+ {
+  "text": "Page {n}",
+  "area": "listings"
+ },
+ {
+  "text": "Page {page} of {pages}",
+  "area": "listings"
+ },
+ {
+  "text": "Next",
+  "area": "listings"
+ },
+ {
+  "text": "Results for “{q}”",
+  "area": "listings"
+ },
+ {
+  "text": "No {many} match",
+  "area": "listings"
+ },
+ {
+  "text": "Showing {from}–{to} of {count}",
+  "area": "listings"
+ },
+ {
+  "text": "No results for “{wrong}”, so these are results for “{q}”.",
+  "area": "listings"
+ },
+ {
+  "text": "Search for “{wrong}” only",
+  "area": "listings"
+ },
+ {
+  "text": "Search by name, code or keyword…",
+  "area": "listings"
+ },
+ {
+  "text": "Sort by",
+  "area": "listings"
+ },
+ {
+  "text": "Filters",
+  "area": "listings"
+ },
+ {
+  "text": "Price ({symbol})",
+  "area": "listings"
+ },
+ {
+  "text": "Minimum price",
+  "area": "listings"
+ },
+ {
+  "text": "Min",
+  "area": "listings"
+ },
+ {
+  "text": "to",
+  "area": "listings"
+ },
+ {
+  "text": "Maximum price",
+  "area": "listings"
+ },
+ {
+  "text": "Max",
+  "area": "listings"
+ },
+ {
+  "text": "Hide {sold} {many}",
+  "area": "listings"
+ },
+ {
+  "text": "Show results",
+  "area": "listings"
+ },
+ {
+  "text": "Clear filters",
+  "area": "listings"
+ },
+ {
+  "text": "Filter by category",
+  "area": "listings"
+ },
+ {
+  "text": "All",
+  "area": "listings"
+ },
+ {
+  "text": "Nothing found for “{q}”",
+  "area": "listings"
+ },
+ {
+  "text": "Nothing found",
+  "area": "listings"
+ },
+ {
+  "text": "Try a wider price range or show {sold} {many} too.",
+  "area": "listings"
+ },
+ {
+  "text": "Try a shorter word, check the spelling, or browse a different category.",
+  "area": "listings"
+ },
+ {
+  "text": "See all {many}",
+  "area": "listings"
+ },
+ {
+  "text": "Breadcrumb",
+  "area": "product"
+ },
+ {
+  "text": "{One} photos",
+  "area": "product"
+ },
+ {
+  "text": "{title}, photo {n}",
+  "area": "product"
+ },
+ {
+  "text": "Choose photo",
+  "area": "product"
+ },
+ {
+  "text": "Show photo {n}",
+  "area": "product"
+ },
+ {
+  "text": "Ask about this {one}",
+  "area": "product"
+ },
+ {
+  "text": "Call {phone}",
+  "area": "product"
+ },
+ {
+  "text": "Send SMS",
+  "area": "product"
+ },
+ {
+  "text": "Send email",
+  "area": "product"
+ },
+ {
+  "text": "Chat on WhatsApp",
+  "area": "product"
+ },
+ {
+  "text": "Your message will include a link to this {one} and the option you picked, so the seller knows what you are asking about.",
+  "area": "product"
+ },
+ {
+  "text": "Your message will include a link to this {one}, so the seller knows what you are asking about.",
+  "area": "product"
+ },
+ {
+  "text": "The seller has not added contact details yet.",
+  "area": "product"
+ },
+ {
+  "text": "Share this {one}",
+  "area": "product"
+ },
+ {
+  "text": "{One} code:",
+  "area": "product"
+ },
+ {
+  "text": "Details",
+  "area": "product"
+ },
+ {
+  "text": "No further details yet.",
+  "area": "product"
+ },
+ {
+  "text": "Specifications",
+  "area": "product"
+ },
+ {
+  "text": "More in {category}",
+  "area": "product"
+ },
+ {
+  "text": "You may also like",
+  "area": "product"
+ },
+ {
+  "text": "See all",
+  "area": "product"
+ },
+ {
+  "text": "Contact the seller",
+  "area": "product"
+ },
+ {
+  "text": "Ask the seller",
+  "area": "product"
+ },
+ {
+  "text": "Website",
+  "area": "about"
+ },
+ {
+  "text": "Selling since {year}",
+  "area": "about"
+ },
+ {
+  "text": "Our story",
+  "area": "about"
+ },
+ {
+  "text": "The seller has not written a description yet.",
+  "area": "about"
+ },
+ {
+  "text": "Browse {count}",
+  "area": "about"
+ },
+ {
+  "text": "Contact",
+  "area": "about"
+ },
+ {
+  "text": "No contact details yet.",
+  "area": "about"
+ },
+ {
+  "text": "Open in maps",
+  "area": "about"
+ },
+ {
+  "text": "What we sell",
+  "area": "about"
+ },
+ {
+  "text": "Browse {many}",
+  "area": "about"
+ },
+ {
+  "text": "Installed. You can open it from your home screen.",
+  "area": "other"
+ },
+ {
+  "text": "Link copied",
+  "area": "other"
+ },
+ {
+  "text": "Copy this link",
+  "area": "other"
+ },
+ {
+  "text": "Page not found",
+  "area": "other"
+ },
+ {
+  "text": "The link may be broken or the page may have moved.",
+  "area": "other"
+ },
+ {
+  "text": "Something went wrong on our side. Please try again in a moment.",
+  "area": "other"
+ },
+ {
+  "text": "Price on request",
+  "area": "other"
+ },
+ {
+  "text": "I'm interested in {product}. {link}",
+  "area": "other"
+ },
+ {
+  "text": "Hi {store}, I have a question.",
+  "area": "other"
+ },
+ {
+  "text": "Opens a chat with a link to this page",
+  "area": "other"
+ },
+ {
+  "text": "Opens a chat",
+  "area": "other"
+ },
+ {
+  "text": "Call",
+  "area": "other"
+ },
+ {
+  "text": "Text message with a link to this page",
+  "area": "other"
+ },
+ {
+  "text": "Text message",
+  "area": "other"
+ },
+ {
+  "text": "Enquiry: {product}",
+  "area": "other"
+ },
+ {
+  "text": "Enquiry for {store}",
+  "area": "other"
+ },
+ {
+  "text": "Email",
+  "area": "other"
+ },
+ {
+  "text": "Email with a link to this page",
+  "area": "other"
+ },
+ {
+  "text": "From {price}",
+  "area": "other"
+ },
+ {
+  "text": "This {one} is no longer listed",
+  "area": "other"
+ },
+ {
+  "text": "It may have been sold or renamed. Have a look at what else is available.",
+  "area": "other"
+ },
+ {
+  "text": "You are offline",
+  "area": "other"
+ },
+ {
+  "text": "Pages you have opened before still work. Reconnect to see the latest {many} and prices.",
+  "area": "other"
+ }
+]

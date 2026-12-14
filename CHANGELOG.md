@@ -2,6 +2,25 @@
 
 Template releases. Stores see their version on the admin Account page.
 
+## 1.4.0
+
+- Appearance page (Admin → Appearance): six ready-made styles (Clean, Bold, Showroom dark,
+  Boutique, Friendly, Classic) and every part on its own: fonts (six pairings, self-hosted),
+  corners, background (light, warm, dark), listings per row on computers and phones, card or
+  compact list, photo shape (square, portrait, landscape, wide), and the home page top (photo
+  strip, full-width banner photo or plain text). Home page sections can be reordered and switched
+  off. A live preview of the home page, listings or a listing, on a phone or computer, changes as
+  you choose; visitors see nothing until you save. The theme colour moved here from Store settings.
+- Texts page (Admin → Texts): change any wording visitors see (buttons, headings, labels,
+  messages) in English and Malay. Filter by area, search, or show only changed texts; an empty box
+  or the standard wording removes a change, and “Put back the standard texts” removes all of them.
+  Placeholders such as `{count}` are checked before saving.
+- Only the chosen fonts are preloaded. New fonts: Fraunces, Source Sans 3, Barlow and Barlow
+  Condensed, Nunito, DM Serif Display and DM Sans (SIL Open Font License, in `public/fonts`).
+- The featured row on the home page fills two full rows for 3, 4 or 5 listings per row.
+- `npm run i18n:check -- --write` regenerates `src/lib/site-texts.json`, the list of texts on the
+  Texts page; the check fails when that list is out of date.
+
 ## 1.3.0
 
 - Bahasa Melayu: the whole site and admin area in English and Malay. Choose the store's main

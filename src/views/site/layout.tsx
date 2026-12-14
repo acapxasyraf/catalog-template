@@ -4,9 +4,10 @@ import type { Settings } from '../../lib/types';
 import { contactLinks, mediaUrl, onColor, shareImage } from '../../lib/util';
 import { clientTextsJson, LANGS, href, hrefIn, storeText, tr, translator, ui, type Lang } from '../../lib/i18n';
 import { words } from '../../lib/wording';
+import { FONTS, appearanceAttrs } from '../../lib/appearance';
 import { IconDownload, IconGrid, IconHome, IconSearch, IconStore, contactIcon } from '../icons';
 
-export const ASSET_VERSION = '11';
+export const ASSET_VERSION = '12';
 
 export function Monogram({ s, size = 40 }: { s: Settings; size?: number }) {
   if (s.logoKey) return <img class="brand-logo" src={mediaUrl(s.logoKey)} alt="" width={size} height={size} />;
@@ -56,17 +57,17 @@ export function Layout({ s, title, description, image, nav = '', children, q = '
   const canon = canonical && inLang(canonical, u.lang);
   // Pages without their own picture share the store icon (WhatsApp and Facebook need a raster image).
   if (!image && canonical) image = shareImage(new URL(canonical).origin, s);
-  const clientTexts = clientTextsJson(u.lang);
+  const clientTexts = clientTextsJson(s);
   return (
     <>
       {raw('<!DOCTYPE html>')}
-      <html lang={u.lang}>
+      <html lang={u.lang} {...appearanceAttrs(s.appearance)}>
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
           <title>{fullTitle}</title>
           <meta name="description" content={desc} />
-          <meta name="theme-color" content={s.themeColor} />
+          <meta name="theme-color" content={s.appearance.background === 'dark' ? '#121615' : s.themeColor} />
           <link rel="manifest" href="/manifest.webmanifest" />
           <link rel="icon" href={s.icon192Key ? mediaUrl(s.icon192Key) : '/icons/icon-192.png'} />
           <link rel="apple-touch-icon" href={s.icon192Key ? mediaUrl(s.icon192Key) : '/icons/apple-touch-icon.png'} />
@@ -93,8 +94,9 @@ export function Layout({ s, title, description, image, nav = '', children, q = '
           )}
           {clientTexts && raw(clientTexts)}
           {head}
-          <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin="" />
-          <link rel="preload" href="/fonts/albert-400.woff2" as="font" type="font/woff2" crossorigin="" />
+          {FONTS[s.appearance.font].preload.map((f) => (
+            <link rel="preload" href={f} as="font" type="font/woff2" crossorigin="" />
+          ))}
           <link rel="stylesheet" href={`/styles.css?v=${ASSET_VERSION}`} />
           {themeStyle(s)}
           <script src={`/app.js?v=${ASSET_VERSION}`} defer></script>

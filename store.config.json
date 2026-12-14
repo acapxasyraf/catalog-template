@@ -4,5 +4,6 @@
   "D1_DATABASE_ID": "4d7324fe-db49-49de-9ad4-bfae8b90e49b",
   "R2_BUCKET": "nazz-media",
   "CUSTOM_DOMAIN": "nazzrecondhub.rizqglobal.my",
-  "CF_ACCOUNT_ID": "7d8d79dacb7b5edf3462eac5e654969b"
+  "CF_ACCOUNT_ID": "7d8d79dacb7b5edf3462eac5e654969b",
+  "HUB_URL": "https://hub.zeroliam.my"
 }

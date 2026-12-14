@@ -2,6 +2,28 @@
 
 Template releases. Stores see their version on the admin Account page.
 
+## 1.8.0
+
+- Sales team, switched on per store from the hub (off until then, with an optional limit on how
+  many salespeople). The owner adds salespeople on the new Sales team page and chooses what each
+  can see and do: hidden listings, the lowest price, private notes, leads (none, their own, or
+  everyone's) and adding and editing listings. Each gets a one-time password link to send on
+  WhatsApp.
+- Salesperson admin: Overview with their personal link (WhatsApp share, copy, QR code) and latest
+  leads, Stock with share buttons, Leads, Account and Guide, and a short tour of their own. Listings
+  they add stay hidden until the owner shows them; they cannot show, hide, feature, duplicate or
+  delete.
+- Personal links (`/s/<code>` or `?s=<code>`): for 30 days the buyer sees “Your salesperson: …” and
+  the WhatsApp, call and SMS buttons go to that salesperson. Enquiries record who brought the buyer.
+- Overview: leads by salesperson over 30 days. Enquiries: filter by salesperson, “via …” on each
+  lead, and a Salesperson column in the CSV. Products: “Added by …” on listings a salesperson added.
+- Listings get two owner-only fields, lowest price and private note (also CSV columns
+  `lowest_price` and `private_note`).
+- Guide: Sales team article for owners; link and leads articles for salespeople.
+- Hub: new signed `POST /api/hub/features`; the status reports features and team size.
+- Database migration `0007` adds roles, the team, salesperson on enquiries and the owner-only
+  listing fields.
+
 ## 1.7.1
 
 - Search & AI: the warning about Cloudflare's own robots.txt now appears whenever Cloudflare adds its

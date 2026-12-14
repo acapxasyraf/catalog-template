@@ -1,3 +1,4 @@
+import type { Features, Member } from './team';
 import { msg, type Lang, type Ui } from './i18n';
 import type { UsageSnapshot } from './usage';
 import { DEFAULT_APPEARANCE, type Appearance } from './appearance';
@@ -79,10 +80,12 @@ export type Settings = {
   seo: Seo;
   /** The seller's own wording for site texts, per language: English text (the key) → their version. */
   texts: Partial<Record<Lang, Record<string, string>>>;
+  /** Features the hub switched on for this store (template 1.8). Saved separately, only by the hub. */
+  features: Features;
   /** Per-request language context. Never saved. */
   ui?: Ui;
   /** Admin pages only: latest free-tier check and new-enquiry count. Never saved. */
-  admin?: { usage: UsageSnapshot | null; unread: number; support: string; hub: boolean; tour: { index: number; mandatory: boolean } | null };
+  admin?: { usage: UsageSnapshot | null; unread: number; support: string; hub: boolean; tour: { index: number; mandatory: boolean } | null; team: boolean; sales?: Member };
 };
 
 export const DAYS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'] as const;
@@ -162,6 +165,7 @@ export const DEFAULT_SETTINGS: Settings = {
   watermark: { enabled: false, mode: 'text', position: 'br', text: '' },
   usageGuard: true,
   supportAccess: true,
+  features: { team: { on: false, max: null } },
   appearance: DEFAULT_APPEARANCE,
   defaultKind: 'general',
   seo: DEFAULT_SEO,
@@ -196,6 +200,11 @@ export type ProductRow = {
   /** Filter values in one standard wording, JSON { key: value } (set by refreshListings). */
   facets?: string;
   sku: string;
+  /** Owner-only (template 1.8): lowest price and private note; never on the public site. */
+  lowest_cents?: number | null;
+  private_note?: string;
+  /** Team member who added the listing; theirs start hidden. */
+  added_by?: number | null;
   availability: string;
   featured: number;
   published: number;
@@ -224,5 +233,5 @@ export type Variant = {
 export const CONTACT_METHODS = ['whatsapp', 'call', 'sms', 'email'] as const;
 
 /** support is the hub user's email when the hub signed in, empty for the owner. */
-export type AdminUser = { id: number; email: string; support: string; guideDoneAt: string | null; guideStep: number | null };
+export type AdminUser = { id: number; email: string; support: string; guideDoneAt: string | null; guideStep: number | null; role: 'owner' | 'sales'; member?: Member };
 export type AppEnv = { Bindings: Env; Variables: { settings: Settings; user: AdminUser; viewedProduct?: number } };

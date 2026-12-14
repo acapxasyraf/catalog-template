@@ -4,12 +4,24 @@ import { WORDING_PRESETS, presetForEnglish } from './wording';
 import { normalizeAppearance } from './appearance';
 import { AREA_SQFT, DISTANCE_MILES, isKind, kindForWording } from './kinds';
 import { DAYS, DEFAULT_SEO, type Seo } from './types';
+import { normalizeFeatures, type Features } from './team';
+
+/** Only the hub writes these (POST /api/hub/features). */
+export async function saveFeatures(db: D1Database, f: Features) {
+  await db
+    .prepare("INSERT INTO settings (key, value) VALUES ('features', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(JSON.stringify(f))
+    .run();
+}
 
 const LEGACY_WORDING: Partial<Settings> = WORDING_PRESETS.find((p) => p.id === 'products')!.wording;
 
 export async function getSettings(db: D1Database): Promise<Settings> {
-  const row = await db.prepare("SELECT value FROM settings WHERE key = 'store'").first<{ value: string }>();
-  if (!row) return structuredClone(DEFAULT_SETTINGS);
+  const { results } = await db.prepare("SELECT key, value FROM settings WHERE key IN ('store', 'features')").all<{ key: string; value: string }>();
+  const row = results.find((r) => r.key === 'store');
+  let features: unknown = {};
+  try { features = JSON.parse(results.find((r) => r.key === 'features')?.value ?? '{}'); } catch { /* off */ }
+  if (!row) return { ...structuredClone(DEFAULT_SETTINGS), features: normalizeFeatures(features) };
   let stored: Partial<Settings> = {};
   try { stored = JSON.parse(row.value); } catch { /* fall back to defaults */ }
   // Stores saved before item wording existed (template 1.1 and older) said "products": keep that.
@@ -36,13 +48,14 @@ export async function getSettings(db: D1Database): Promise<Settings> {
     defaultKind: isKind(stored.defaultKind) ? stored.defaultKind : kindForWording(String(stored.itemSingular ?? legacy.itemSingular ?? '')),
     seo: normalizeSeo(stored.seo, stored.locale ?? DEFAULT_SETTINGS.locale),
     texts: { en: { ...(stored.texts?.en ?? {}) }, ms: { ...(stored.texts?.ms ?? {}) } },
+    features: normalizeFeatures(features),
     ui: undefined,
     admin: undefined,
   };
 }
 
 export async function saveSettings(db: D1Database, s: Settings) {
-  const { ui: _ui, admin: _admin, ...stored } = s;
+  const { ui: _ui, admin: _admin, features: _features, ...stored } = s;
   await db
     .prepare("INSERT INTO settings (key, value) VALUES ('store', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .bind(JSON.stringify(stored))

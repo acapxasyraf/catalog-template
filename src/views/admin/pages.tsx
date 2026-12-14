@@ -68,7 +68,7 @@ function VisitChart({ s, daily }: { s: Settings; daily: VisitDay[] }) {
   );
 }
 
-export function Dashboard({ s, stats, recent, enquiries, visits, notice }: { s: Settings; stats: DashStats; recent: ProductRow[]; enquiries: EnquiryStats; visits: { daily: VisitDay[]; top: TopViewed[] }; notice?: string }) {
+export function Dashboard({ s, stats, recent, enquiries, visits, notice, team }: { s: Settings; stats: DashStats; recent: ProductRow[]; enquiries: EnquiryStats; visits: { daily: VisitDay[]; top: TopViewed[] }; notice?: string; team?: { id: number | null; name: string; n: number }[] }) {
   const views30 = visits.daily.reduce((a, d) => a + d.views, 0);
   const visitors7 = visits.daily.slice(-7).reduce((a, d) => a + d.visitors, 0);
   const unread = s.admin?.unread ?? 0;
@@ -144,6 +144,25 @@ export function Dashboard({ s, stats, recent, enquiries, visits, notice }: { s: 
         )}
       </section>
 
+      {team && (
+        <section class="panel" data-team-leads>
+          <div class="panel-head">
+            <h2>{t('Leads by salesperson, last 30 days')}</h2>
+            <a class="link" href="/admin/team">{t('Sales team')}</a>
+          </div>
+          <ul class="team-leads">
+            {team.map((r) => (
+              <li>
+                <a href={`/admin/enquiries?rep=${r.id ?? -1}`}>
+                  <span>{r.id ? r.name : t('No salesperson (the store)')}</span>
+                  <strong>{r.n}</strong>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section class="panel" data-tour="visits">
         <div class="panel-head">
           <h2>{t('Visits, last 30 days')}</h2>
@@ -214,7 +233,7 @@ export function Dashboard({ s, stats, recent, enquiries, visits, notice }: { s: 
   );
 }
 
-function ProductTable({ s, items, selectable = false }: { s: Settings; items: ProductRow[]; selectable?: boolean }) {
+function ProductTable({ s, items, selectable = false, team = {} }: { s: Settings; items: ProductRow[]; selectable?: boolean; team?: Record<number, string> }) {
   const t = tr(s);
   const w = words(s);
   const labels = availabilityLabels(s);
@@ -251,6 +270,7 @@ function ProductTable({ s, items, selectable = false }: { s: Settings; items: Pr
             <span class="ptable-price">{formatPriceRange(p, s)}</span>
             <span class="ptable-badges">
               {p.published ? <span class="badge badge-ok">{t('Visible')}</span> : <span class="badge">{t('Hidden')}</span>}
+              {p.added_by && team[p.added_by] && !p.published ? <span class="badge badge-brand" data-added-by>{t('Added by {name}: waiting for you', { name: team[p.added_by] })}</span> : null}
               {p.featured ? <span class="badge badge-brand">{t('Featured')}</span> : null}
               {p.availability !== 'in_stock' && <span class="badge badge-warn">{labels[p.availability as Availability]}</span>}
               {(p.enquiry_count ?? 0) > 0 && <span class="badge" title={t('Enquiries in the last 30 days')}>{enquiriesText(t, p.enquiry_count ?? 0)}</span>}
@@ -264,7 +284,7 @@ function ProductTable({ s, items, selectable = false }: { s: Settings; items: Pr
 
 type ListFilters = { q: string; status: string; categoryId: number | null; sort: string };
 
-export function ProductsList({ s, url, filters, categories, result, notice }: { s: Settings; url: URL; filters: ListFilters; categories: Category[]; result: { items: ProductRow[]; total: number; page: number; pages: number }; notice?: string }) {
+export function ProductsList({ s, url, filters, categories, result, notice, team = {} }: { s: Settings; url: URL; filters: ListFilters; categories: Category[]; result: { items: ProductRow[]; total: number; page: number; pages: number }; notice?: string; team?: Record<number, string> }) {
   const t = tr(s);
   const w = words(s);
   const labels = availabilityLabels(s);
@@ -344,7 +364,7 @@ export function ProductsList({ s, url, filters, categories, result, notice }: { 
       </form>
 
       <section class="panel panel-flush">
-        <ProductTable s={s} items={result.items} selectable />
+        <ProductTable s={s} items={result.items} selectable team={team} />
       </section>
       <Pagination s={s} page={result.page} pages={result.pages} baseUrl={url} />
     </AdminLayout>
@@ -406,19 +426,25 @@ export function ProductForm({ s, p, images, variants, categories, enquiries, upl
   const readiness = searchReadiness(t, p, images, kind, split.attrs, faqs);
   const money = (c: number | null | undefined) => (c === null || c === undefined ? '' : (c / 100).toFixed(2));
   const hasOptions = !!p?.option1_name || variants.length > 0;
+  // Template 1.8: a salesperson edits content only; the owner keeps visibility, featuring and deleting.
+  const sales = s.admin?.sales;
+  const showLowest = sales ? sales.perms.lowest : !!(s.admin?.team || p?.lowest_cents != null || p?.private_note);
+  const showNote = sales ? sales.perms.notes : showLowest;
   return (
     <AdminLayout
       s={s}
       title={isNew ? t('Add {one}', w) : t('Edit {one}', w)}
-      section="products"
+      section={sales ? 'stock' : 'products'}
       error={error}
       notice={notice}
       actions={
         isNew ? undefined : (
           <>
-            <form method="post" action={`/admin/products/${p!.id}/duplicate`} class="inline">
-              <button class="btn btn-ghost" type="submit" title={t('Makes a hidden copy with the same details and photos')}><IconPlus size={18} /> {t('Duplicate')}</button>
-            </form>
+            {!sales && (
+              <form method="post" action={`/admin/products/${p!.id}/duplicate`} class="inline">
+                <button class="btn btn-ghost" type="submit" title={t('Makes a hidden copy with the same details and photos')}><IconPlus size={18} /> {t('Duplicate')}</button>
+              </form>
+            )}
             {p?.published ? <a class="btn btn-ghost" href={`/p/${p.slug}`} target="_blank" rel="noopener"><IconExternal size={18} /> {t('View in store')}</a> : null}
           </>
         )
@@ -603,9 +629,33 @@ export function ProductForm({ s, p, images, variants, categories, enquiries, upl
           </section>
           <section class="panel">
             <h2>{t('Visibility')}</h2>
-            <label class="switch"><input type="checkbox" name="published" value="1" checked={isNew || !!p?.published} /> <span>{t('Show in store')}</span></label>
-            <label class="switch"><input type="checkbox" name="featured" value="1" checked={!!p?.featured} /> <span>{t('Feature on home page')}</span></label>
+            {sales ? (
+              <p class="muted" data-visibility-note>{p?.published ? t('On the site. Only the owner can hide or feature it.') : t('Hidden until the owner shows it in the store.')}</p>
+            ) : (
+              <>
+                <label class="switch"><input type="checkbox" name="published" value="1" checked={isNew || !!p?.published} /> <span>{t('Show in store')}</span></label>
+                <label class="switch"><input type="checkbox" name="featured" value="1" checked={!!p?.featured} /> <span>{t('Feature on home page')}</span></label>
+              </>
+            )}
           </section>
+          {(showLowest || showNote) && (
+            <section class="panel panel-private" data-team-only>
+              <h2>{t('Only for your team')}</h2>
+              <p class="muted small">{sales ? t('Buyers never see these.') : t('Buyers never see these. Salespeople see them only if you allow it on the Sales team page.')}</p>
+              {showLowest && (
+                <label class="field">
+                  <span>{t('Lowest price ({symbol})', { symbol: currencySymbol(s) })}</span>
+                  <input name="lowest_price" inputmode="decimal" value={money(p?.lowest_cents)} readonly={!!sales} />
+                </label>
+              )}
+              {showNote && (
+                <label class="field">
+                  <span>{t('Private note')}</span>
+                  <textarea name="private_note" rows={3} maxlength={2000} readonly={!!sales} placeholder={t('For example: reserved for Encik Ali, deposit paid')}>{p?.private_note ?? ''}</textarea>
+                </label>
+              )}
+            </section>
+          )}
           <section class="panel">
             <h2>{t('Price and stock')}</h2>
             <div class="field-row">
@@ -651,11 +701,11 @@ export function ProductForm({ s, p, images, variants, categories, enquiries, upl
           </section>
           <div class="form-actions sticky-actions">
             <button class="btn btn-brand btn-lg" type="submit">{isNew ? t('Add {one}', w) : t('Save changes')}</button>
-            <a class="btn btn-ghost" href="/admin/products">{t('Cancel')}</a>
+            <a class="btn btn-ghost" href={sales ? '/admin/stock' : '/admin/products'}>{t('Cancel')}</a>
           </div>
         </div>
       </form>
-      {!isNew && (
+      {!isNew && !sales && (
         <form method="post" action={`/admin/products/${p!.id}/delete`} class="danger-zone" data-confirm={t('Delete this {one} permanently? Its photos are removed too.', w)}>
           <div>
             <h2>{t('Delete {one}', w)}</h2>
@@ -1008,12 +1058,22 @@ const ACTIVITY: Record<string, string> = {
   usage_guard_off: msg('Upload guard turned off'),
   enquiry: msg('Enquiry'),
   guide_done: msg('Finished the admin tour'),
+  team_added: msg('Added a salesperson'),
+  team_changed: msg('Changed a salesperson'),
+  team_link: msg('Made a password link for a salesperson'),
+  team_on: msg('Switched a salesperson on'),
+  team_off: msg('Switched a salesperson off'),
+  team_removed: msg('Removed a salesperson'),
+  password_set: msg('Set their password'),
+  feature_on: msg('Sales team switched on'),
+  feature_off: msg('Sales team switched off'),
+  feature_changed: msg('Sales team limit changed'),
 };
 const BULK: Record<string, string> = {
   publish: msg('Show in store'), unpublish: msg('Hide from store'), feature: msg('Feature on home page'), unfeature: msg('Stop featuring'),
   availability: msg('Set availability…'), category: msg('Move to category…'), delete: msg('Delete'),
 };
-const ACTORS: Record<string, string> = { owner: msg('You'), support: msg('Support'), visitor: msg('Visitor'), system: msg('System') };
+const ACTORS: Record<string, string> = { owner: msg('You'), support: msg('Support'), visitor: msg('Visitor'), system: msg('System'), sales: msg('Salesperson') };
 
 function ActivityList({ s, rows }: { s: Settings; rows: ActivityRow[] }) {
   const t = tr(s);

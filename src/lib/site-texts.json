@@ -28,6 +28,10 @@
   "area": "header"
  },
  {
+  "text": "Your salesperson: {name}",
+  "area": "header"
+ },
+ {
   "text": "Get in touch",
   "area": "header"
  },

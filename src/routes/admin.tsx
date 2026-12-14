@@ -32,6 +32,9 @@ import { normalizeAppearance } from '../lib/appearance';
 import { tourSteps } from '../lib/guide';
 import { isKind, kindOf, parseAttrs } from '../lib/kinds';
 import { GuidePage } from '../views/admin/guide';
+import { listMembers, memberByUser, salesAllowed, teamOn, type Member } from '../lib/team';
+import { team } from './team';
+import { SalesHome, StockPage, StockView } from '../views/admin/sales';
 
 export const admin = new Hono<AppEnv>();
 type C = Context<AppEnv>;
@@ -131,20 +134,34 @@ admin.get('/login', async (c) => {
 admin.post('/login', async (c) => {
   const body = await c.req.parseBody();
   const email = String(body.email ?? '').trim().toLowerCase();
-  const user = await c.env.DB.prepare('SELECT id, password_hash FROM admin_users WHERE email = ?').bind(email).first<{ id: number; password_hash: string }>();
+  const user = await c.env.DB.prepare('SELECT id, password_hash, role FROM admin_users WHERE email = ?').bind(email).first<{ id: number; password_hash: string; role: string }>();
   const ok = user ? await verifyPassword(String(body.password ?? ''), user.password_hash) : false;
   if (!user || !ok) {
     return c.html(<AuthPage s={c.get('settings')} mode="login" error={tr(c.get('settings'))("That email and password do not match. Check both and try again.")} next={String(body.next ?? '')} />, 401);
   }
+  const sales = user.role === 'sales' ? await salesAccess(c, user.id) : null;
+  if (typeof sales === 'string') return c.html(<AuthPage s={c.get('settings')} mode="login" error={sales} />, 403);
   await c.env.DB.batch([
     c.env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(Math.floor(Date.now() / 1000)),
     c.env.DB.prepare("UPDATE admin_users SET last_login_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?").bind(user.id),
-    logActivity(c.env.DB, 'owner', 'login'),
+    sales ? logActivity(c.env.DB, 'sales', 'login', sales.name) : logActivity(c.env.DB, 'owner', 'login'),
   ]);
   await createSession(c, user.id);
   const next = String(body.next ?? '');
   return c.redirect(next.startsWith('/admin') && !next.startsWith('//') ? next : '/admin');
 });
+/**
+ * A salesperson may sign in only while the hub has the sales team switched on, the store is still
+ * connected to the hub, and the owner has not switched them off. Answers the reason when not.
+ */
+async function salesAccess(c: C, userId: number): Promise<Member | string> {
+  const t = tr(c.get('settings'));
+  if (!teamOn(c.env, c.get('settings'))) return t('The sales team is switched off for this store. Ask the owner.');
+  const m = await memberByUser(c.env.DB, userId);
+  if (!m || !m.active) return t('Your account is switched off. Ask the owner of the store.');
+  return m;
+}
+
 admin.post('/logout', async (c) => {
   await destroySession(c);
   return c.redirect('/admin/login');
@@ -163,6 +180,15 @@ admin.post('/forgot', async (c) => {
   if (!connected) return c.html(<ForgotPage s={s} connected={false} />, 400);
   const body = await c.req.parseBody();
   const email = String(body.email ?? '').trim().toLowerCase().slice(0, 120);
+  // A salesperson's request goes to the store owner (Team page), never to the hub.
+  const asker = await db.prepare("SELECT u.id, m.name FROM admin_users u LEFT JOIN team_members m ON m.user_id = u.id WHERE u.email = ? AND u.role = 'sales'").bind(email).first<{ id: number; name: string | null }>();
+  if (asker) {
+    await db.batch([
+      db.prepare("UPDATE admin_users SET reset_asked_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?").bind(asker.id),
+      logActivity(db, 'sales', 'reset_requested', asker.name ?? email),
+    ]);
+    return c.html(<ForgotPage s={s} connected sent />);
+  }
   // At most five open requests a day, so the form cannot be used to flood the hub.
   const open = await db.prepare("SELECT COUNT(*) AS n FROM reset_requests WHERE at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 day')").first<{ n: number }>();
   if ((open?.n ?? 0) < 5) {
@@ -172,11 +198,11 @@ admin.post('/forgot', async (c) => {
   return c.html(<ForgotPage s={s} connected sent />);
 });
 
-type LinkRow = { id: string; user_id: number; kind: string; created_by: string; email: string };
+type LinkRow = { id: string; user_id: number; kind: string; created_by: string; email: string; role: string };
 async function readLink(db: D1Database, token: string, kind: 'reset' | 'support') {
   if (!/^[A-Za-z0-9_-]{20,}$/.test(token)) return null;
   return db
-    .prepare('SELECT t.id, t.user_id, t.kind, t.created_by, u.email FROM login_tokens t JOIN admin_users u ON u.id = t.user_id WHERE t.id = ? AND t.kind = ? AND t.expires_at > ?')
+    .prepare('SELECT t.id, t.user_id, t.kind, t.created_by, u.email, u.role FROM login_tokens t JOIN admin_users u ON u.id = t.user_id WHERE t.id = ? AND t.kind = ? AND t.expires_at > ?')
     .bind(await sha256(token), kind, Math.floor(Date.now() / 1000))
     .first<LinkRow>();
 }
@@ -195,12 +221,14 @@ admin.post('/reset', async (c) => {
   if (!link) return c.html(<ResetPage s={s} token={token} />, 410);
   const pw = String(body.password ?? '');
   if (pw.length < 8) return c.html(<ResetPage s={s} token={token} email={link.email} error={tr(s)('Choose a new password of at least 8 characters.')} />, 400);
+  const sales = link.role === 'sales' ? await salesAccess(c, link.user_id) : null;
+  if (typeof sales === 'string') return c.html(<AuthPage s={s} mode="login" error={sales} />, 403);
   await db.batch([
-    db.prepare('UPDATE admin_users SET password_hash = ?, last_login_at = strftime(\'%Y-%m-%dT%H:%M:%SZ\', \'now\') WHERE id = ?').bind(await hashPassword(pw), link.user_id),
+    db.prepare('UPDATE admin_users SET password_hash = ?, reset_asked_at = NULL, last_login_at = strftime(\'%Y-%m-%dT%H:%M:%SZ\', \'now\') WHERE id = ?').bind(await hashPassword(pw), link.user_id),
     db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(link.user_id),
     db.prepare("DELETE FROM login_tokens WHERE user_id = ? AND kind = 'reset'").bind(link.user_id),
-    db.prepare("UPDATE reset_requests SET status = 'done' WHERE status = 'open'"),
-    logActivity(db, 'owner', 'password_reset'),
+    ...(sales ? [] : [db.prepare("UPDATE reset_requests SET status = 'done' WHERE status = 'open'")]),
+    sales ? logActivity(db, 'sales', 'password_set', sales.name) : logActivity(db, 'owner', 'password_reset'),
   ]);
   await createSession(c, link.user_id);
   return c.redirect('/admin?n=password');
@@ -222,6 +250,24 @@ admin.get('/support', async (c) => {
 
 // Everything below requires a session.
 admin.use('*', requireAdmin);
+
+// Salespeople (template 1.8): signed out when the feature or their account is switched off, and kept
+// to the pages the owner allows them. Every other admin address is the owner's.
+admin.use('*', async (c, next) => {
+  const user = c.get('user');
+  if (user.role !== 'sales') return next();
+  const sales = await salesAccess(c, user.id);
+  if (typeof sales === 'string') {
+    await destroySession(c);
+    return c.html(<AuthPage s={c.get('settings')} mode="login" error={sales} />, 403);
+  }
+  user.member = sales;
+  if (!salesAllowed(c.req.method, c.req.path, sales.perms)) {
+    if (c.req.method === 'GET' || c.req.method === 'HEAD') return c.redirect('/admin');
+    return c.text(tr(c.get('settings'))('Only the owner of the store can do this.'), 403);
+  }
+  await next();
+});
 
 /** Owner and support changes go into the activity log, read from the notice each save redirects with. */
 const LOGGED: Record<string, string> = {
@@ -250,8 +296,9 @@ admin.use('*', async (c, next) => {
   else if (n.startsWith('cat_')) detail = `${n.slice(4)}${first('name') ? ` · ${first('name')}` : ''}`;
   else if (n === 'guard') detail = s_on(c.get('settings').usageGuard);
   else if (n.startsWith('support_')) detail = n === 'support_on' ? 'on' : 'off';
-  const actor: Actor = user.support ? 'support' : 'owner';
-  await logActivity(c.env.DB, actor, action, user.support ? `${detail}${detail ? ' · ' : ''}${user.support}` : detail).run();
+  const actor: Actor = user.support ? 'support' : user.member ? 'sales' : 'owner';
+  const who = user.support || user.member?.name || '';
+  await logActivity(c.env.DB, actor, action, who ? `${detail}${detail ? ' · ' : ''}${who}` : detail).run();
 });
 const s_on = (on: boolean) => (on ? 'on' : 'off');
 
@@ -264,22 +311,27 @@ function tourState(user: AdminUser, hub: boolean): { index: number; mandatory: b
   if (user.support) return null;
   const mandatory = !user.guideDoneAt;
   if (!mandatory && user.guideStep == null) return null;
-  const last = tourSteps(hub).length - 1;
+  const last = tourSteps(hub, user.role === 'sales').length - 1;
   return { index: Math.max(0, Math.min(last, user.guideStep ?? 0)), mandatory };
 }
 
 // Every admin page shows the usage warning and the new-enquiry count: one batched read.
 admin.use('*', async (c, next) => {
   const db = c.env.DB;
+  const user = c.get('user');
+  // A salesperson counts the leads they can see: their own, or everyone's.
+  const mine = user.member && user.member.perms.leads !== 'all';
   const [usageRow, unread] = await db.batch([
     db.prepare("SELECT value FROM settings WHERE key = 'usage'"),
-    db.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE status = 'new'"),
+    mine
+      ? db.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE status = 'new' AND team_member_id = ?").bind(user.member!.id)
+      : db.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE status = 'new'"),
   ]);
   let usage: UsageSnapshot | null = null;
   try { usage = usageRow.results[0] ? JSON.parse((usageRow.results[0] as { value: string }).value) : null; } catch { /* re-measured below */ }
-  const user = c.get('user');
   const hub = !!(c.env.HUB_URL && c.env.HUB_SECRET);
-  c.get('settings').admin = { usage, unread: (unread.results[0] as { n: number }).n, support: user.support, hub, tour: tourState(user, hub) };
+  const unreadN = user.member?.perms.leads === 'none' ? 0 : (unread.results[0] as { n: number }).n;
+  c.get('settings').admin = { usage, unread: unreadN, support: user.support, hub, tour: tourState(user, hub), team: teamOn(c.env, c.get('settings')), sales: user.member };
   // Listings written before this template version are brought in line with their types once.
   await ensureListingsCurrent(db, c.get('settings'));
   // The daily cron keeps this fresh; this covers stores deployed without it.
@@ -291,7 +343,7 @@ admin.use('*', async (c, next) => {
 admin.use('*', async (c, next) => {
   const tour = c.get('settings').admin?.tour;
   if (tour?.mandatory && c.req.method === 'GET' && !c.req.path.startsWith('/admin/guide/') && !c.req.path.endsWith('.csv')) {
-    const page = tourSteps(c.get('settings').admin!.hub)[tour.index].page;
+    const page = tourSteps(c.get('settings').admin!.hub, !!c.get('user').member)[tour.index].page;
     if (c.req.path.replace(/\/$/, '') !== page.replace(/\/$/, '')) return c.redirect(page);
   }
   await next();
@@ -308,7 +360,7 @@ admin.post('/guide/progress', async (c) => {
   const tour = c.get('settings').admin?.tour;
   if (user.support || !tour) return c.json({ ok: false }, 409);
   const body = await c.req.json<{ step?: unknown }>().catch(() => ({ step: undefined }));
-  const last = tourSteps(c.get('settings').admin!.hub).length - 1;
+  const last = tourSteps(c.get('settings').admin!.hub, !!user.member).length - 1;
   const step = Math.max(0, Math.min(last, Math.floor(Number(body.step) || 0)));
   await c.env.DB.prepare('UPDATE admin_users SET guide_step = ? WHERE id = ?').bind(step, user.id).run();
   return c.json({ ok: true, step });
@@ -319,7 +371,7 @@ admin.post('/guide/done', async (c) => {
   const first = !user.guideDoneAt;
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE admin_users SET guide_done_at = COALESCE(guide_done_at, strftime('%Y-%m-%dT%H:%M:%SZ', 'now')), guide_step = NULL WHERE id = ?").bind(user.id),
-    ...(first ? [logActivity(c.env.DB, 'owner', 'guide_done')] : []),
+    ...(first ? [user.member ? logActivity(c.env.DB, 'sales', 'guide_done', user.member.name) : logActivity(c.env.DB, 'owner', 'guide_done')] : []),
   ]);
   return c.redirect(first ? '/admin?n=tour_done' : '/admin/guide?n=tour_done');
 });
@@ -355,6 +407,8 @@ const hasFiles = (v: unknown) => asArray(v as File | File[] | undefined).some((f
 
 admin.get('/', async (c) => {
   const db = c.env.DB;
+  const member = c.get('user').member;
+  if (member) return salesHome(c, member);
   const [stats, recent, enquiries] = await Promise.all([
     db
       .prepare(
@@ -368,7 +422,17 @@ admin.get('/', async (c) => {
     enquiryStats(db, 30),
   ]);
   const visits = await visitStats(db, 30);
-  return c.html(<Dashboard s={c.get('settings')} stats={stats!} recent={recent.items} enquiries={enquiries} visits={visits} notice={notice(c)} />);
+  // Sales team (template 1.8): leads per salesperson, the store's own last.
+  let team: { id: number | null; name: string; n: number }[] | undefined;
+  if (c.get('settings').admin?.team) {
+    const [members, counts] = await Promise.all([
+      listMembers(db),
+      db.prepare("SELECT team_member_id AS id, COUNT(*) AS n FROM enquiries WHERE created_at >= datetime('now', '-30 days') GROUP BY team_member_id").all<{ id: number | null; n: number }>(),
+    ]);
+    const n = new Map(counts.results.map((r) => [r.id, r.n]));
+    team = [...members.filter((m) => m.active || n.get(m.id)).map((m) => ({ id: m.id, name: m.name, n: n.get(m.id) ?? 0 })).sort((a, b) => b.n - a.n), { id: null, name: '', n: n.get(null) ?? 0 }];
+  }
+  return c.html(<Dashboard s={c.get('settings')} stats={stats!} recent={recent.items} enquiries={enquiries} visits={visits} notice={notice(c)} team={team} />);
 });
 
 /* ------------------------------------------------------------------ */
@@ -388,11 +452,13 @@ admin.get('/products', async (c) => {
   const url = new URL(c.req.url);
   const f = listFilters(c.req.query());
   const page = clampInt(c.req.query('page'), 1, 10_000, 1);
-  const [categories, result] = await Promise.all([
+  const [categories, result, members] = await Promise.all([
     listCategories(c.env.DB, false),
     listProducts(c.env.DB, { q: f.q, status: f.status, categoryId: f.categoryId, page, pageSize: 25, includeUnpublished: true, sort: f.sort || (f.q ? 'relevance' : 'newest') }),
+    c.get('settings').admin?.team ? listMembers(c.env.DB) : Promise.resolve([]),
   ]);
-  return c.html(<ProductsList s={c.get('settings')} url={url} filters={f} categories={categories} result={result} notice={notice(c)} />);
+  const team = Object.fromEntries(members.map((m) => [m.id, m.name]));
+  return c.html(<ProductsList s={c.get('settings')} url={url} filters={f} categories={categories} result={result} notice={notice(c)} team={team} />);
 });
 
 const BULK_ACTIONS = ['publish', 'unpublish', 'feature', 'unfeature', 'availability', 'category', 'delete'] as const;
@@ -631,6 +697,9 @@ admin.post('/import/apply', async (c) => {
         }
       }
       const id = await upsertProduct(db, input, row.targetId);
+      const pf = row.privateFields;
+      if (pf.lowest_cents !== undefined) await db.prepare('UPDATE products SET lowest_cents = ? WHERE id = ?').bind(pf.lowest_cents, id).run();
+      if (pf.private_note !== undefined) await db.prepare('UPDATE products SET private_note = ? WHERE id = ?').bind(pf.private_note, id).run();
       await refreshListings(db, s, { ids: [id] });
       saved.push(id);
       budget.left -= 6;
@@ -716,6 +785,10 @@ async function saveProduct(c: C, id: number | null) {
   const title = str('title', 160);
   const categories = await listCategories(db, false);
   const variants = readVariants(body);
+  // Template 1.8: a salesperson cannot show, hide or feature a listing, nor change the owner-only fields.
+  const member = c.get('user').member;
+  const existing0 = id ? await getProductById(db, id) : null;
+  if (member && existing0 && !(existing0.published || member.perms.hidden || existing0.added_by === member.id)) return c.notFound();
   const fail = async (msg: string) => {
     const p = id ? await getProductById(db, id) : null;
     const images = id ? await productImages(db, id) : [];
@@ -781,8 +854,8 @@ async function saveProduct(c: C, id: number | null) {
       category_id: categories.some((x) => x.id === categoryId) ? categoryId : null,
       sku: str('sku', 60),
       availability: str('availability'),
-      featured: !!str('featured'),
-      published: !!str('published'),
+      featured: member ? !!existing0?.featured : !!str('featured'),
+      published: member ? !!existing0?.published : !!str('published'),
       specs,
       kind: kindChoice,
       attrs,
@@ -793,6 +866,11 @@ async function saveProduct(c: C, id: number | null) {
     },
     id,
   );
+  if (member) {
+    if (!existing0) await db.prepare('UPDATE products SET added_by = ? WHERE id = ?').bind(member.id, id).run();
+  } else {
+    await db.prepare('UPDATE products SET lowest_cents = ?, private_note = ? WHERE id = ?').bind(parseMoney(str('lowest_price')), str('private_note', 2000), id).run();
+  }
   await refreshListings(db, s, { ids: [id] });
 
   // Remove photos the admin ticked.
@@ -822,6 +900,8 @@ admin.get('/products/:id{[0-9]+}', async (c) => {
   const id = Number(c.req.param('id'));
   const p = await getProductById(c.env.DB, id);
   if (!p) return c.redirect('/admin/products');
+  const member = c.get('user').member;
+  if (member && !(p.published || member.perms.hidden || p.added_by === member.id)) return c.notFound();
   const [images, variants, categories, enquiries] = await Promise.all([
     productImages(c.env.DB, id),
     productVariants(c.env.DB, id),
@@ -1267,11 +1347,14 @@ admin.post('/account', async (c) => {
 /* Enquiry inbox                                                       */
 /* ------------------------------------------------------------------ */
 
-function inboxFilters(q: Record<string, string | undefined>): InboxFilters {
+function inboxFilters(q: Record<string, string | undefined>, member?: Member): InboxFilters {
   const status = q.status === 'new' || q.status === 'done' ? q.status : '';
   const method = ['whatsapp', 'call', 'sms', 'email'].includes(q.method ?? '') ? q.method! : '';
   const days = [0, 7, 30, 90].includes(Number(q.days)) && q.days !== undefined && q.days !== '' ? Number(q.days) : 30;
-  return { status, method, productId: Number(q.product) || null, days };
+  // A salesperson who may see only their own leads always gets their own.
+  const asked = Math.floor(Number(q.rep));
+  const rep = member && member.perms.leads === 'own' ? member.id : asked === -1 || asked > 0 ? asked : 0;
+  return { status, method, productId: Number(q.product) || null, days, rep };
 }
 const safeBack = (v: unknown) => {
   const b = String(v ?? '');
@@ -1284,13 +1367,14 @@ const withNotice = (url: string, n: string, extra = '') => {
 
 admin.get('/enquiries', async (c) => {
   const url = new URL(c.req.url);
-  const f = inboxFilters(c.req.query());
+  const f = inboxFilters(c.req.query(), c.get('user').member);
   const page = clampInt(c.req.query('page'), 1, 10_000, 1);
-  const [result, product] = await Promise.all([
+  const [result, product, members] = await Promise.all([
     listInbox(c.env.DB, f, page),
     f.productId ? getProductById(c.env.DB, f.productId) : Promise.resolve(null),
+    c.get('settings').admin?.team ? listMembers(c.env.DB) : Promise.resolve([]),
   ]);
-  return c.html(<InboxPage s={c.get('settings')} url={url} filters={f} result={result} productTitle={product?.title} notice={notice(c)} />);
+  return c.html(<InboxPage s={c.get('settings')} url={url} filters={f} result={result} productTitle={product?.title} notice={notice(c)} members={members.map((m) => ({ id: m.id, name: m.name }))} />);
 });
 
 admin.get('/enquiries/export.csv', async (c) => {
@@ -1299,10 +1383,10 @@ admin.get('/enquiries/export.csv', async (c) => {
   const rows = await exportInbox(c.env.DB, inboxFilters(c.req.query()));
   const origin = new URL(c.req.url).origin;
   const csv = toCsv([
-    [t('Time (UTC)'), t('Method'), t('Title'), t('Option'), t('Link'), t('Visitor'), t('Language'), t('Status'), t('Note')],
+    [t('Time (UTC)'), t('Method'), t('Title'), t('Option'), t('Link'), t('Visitor'), t('Language'), t('Status'), t('Note'), t('Salesperson')],
     ...rows.map((r) => [
       r.created_at, r.method, r.title ?? '', [r.option1, r.option2].filter(Boolean).join(' / '), r.slug ? `${origin}/p/${r.slug}` : '',
-      r.visitor.slice(0, 4).toUpperCase(), r.lang, r.status === 'new' ? t('New') : t('Handled'), r.note,
+      r.visitor.slice(0, 4).toUpperCase(), r.lang, r.status === 'new' ? t('New') : t('Handled'), r.note, r.team_member_name,
     ]),
   ]);
   return c.body(csv, 200, {
@@ -1313,7 +1397,7 @@ admin.get('/enquiries/export.csv', async (c) => {
 
 admin.post('/enquiries/done-all', async (c) => {
   const body = await c.req.parseBody();
-  const f = inboxFilters({ method: String(body.method ?? ''), product: String(body.product ?? ''), days: String(body.days ?? '') });
+  const f = inboxFilters({ method: String(body.method ?? ''), product: String(body.product ?? ''), days: String(body.days ?? ''), rep: String(body.rep ?? '') });
   const n = await markAllDone(c.env.DB, f);
   return c.redirect(withNotice(safeBack(body.back), 'enq_done', `&count=${n}`));
 });
@@ -1322,8 +1406,54 @@ admin.post('/enquiries/:id{[0-9]+}', async (c) => {
   const body = await c.req.parseBody();
   const status = body.status === 'new' || body.status === 'done' ? body.status : undefined;
   const note = body.note !== undefined ? String(body.note).trim() : undefined;
-  await updateEnquiry(c.env.DB, Number(c.req.param('id')), { status, note });
+  const id = Number(c.req.param('id'));
+  const member = c.get('user').member;
+  if (member && member.perms.leads === 'own') {
+    const row = await c.env.DB.prepare('SELECT team_member_id FROM enquiries WHERE id = ?').bind(id).first<{ team_member_id: number | null }>();
+    if (row?.team_member_id !== member.id) return c.text(tr(c.get('settings'))('Only the owner of the store can do this.'), 403);
+  }
+  await updateEnquiry(c.env.DB, id, { status, note });
   return c.redirect(withNotice(safeBack(body.back), 'enq_saved'));
+});
+
+/* ------------------------------------------------------------------ */
+/* Salespeople: their overview and the stock (template 1.8)            */
+/* ------------------------------------------------------------------ */
+
+async function salesHome(c: C, m: Member) {
+  const db = c.env.DB;
+  const leadWhere = m.perms.leads === 'all' ? '' : 'AND team_member_id = ?';
+  const leadArgs = m.perms.leads === 'all' ? [] : [m.id];
+  const [newest, leads] = await Promise.all([
+    listProducts(db, { page: 1, pageSize: 6, includeUnpublished: true, visibleTo: { memberId: m.id, hidden: m.perms.hidden }, sort: 'newest' }),
+    m.perms.leads === 'none'
+      ? Promise.resolve(null)
+      : db.prepare(`SELECT COUNT(*) AS week, COALESCE(SUM(status = 'new'), 0) AS fresh FROM enquiries WHERE created_at >= datetime('now', '-7 days') ${leadWhere}`).bind(...leadArgs).first<{ week: number; fresh: number }>(),
+  ]);
+  return c.html(<SalesHome s={c.get('settings')} origin={storeOrigin(c)} m={m} leads={leads} newest={newest.items} />);
+}
+
+const stockMember = (c: C) => c.get('user').member!;
+
+admin.get('/stock', async (c) => {
+  const m = stockMember(c);
+  const url = new URL(c.req.url);
+  const q = (c.req.query('q') ?? '').trim().slice(0, 100);
+  const categoryId = Number(c.req.query('category')) || null;
+  const page = clampInt(c.req.query('page'), 1, 10_000, 1);
+  const [result, categories] = await Promise.all([
+    listProducts(c.env.DB, { q, categoryId, page, pageSize: 30, includeUnpublished: true, visibleTo: { memberId: m.id, hidden: m.perms.hidden } }),
+    listCategories(c.env.DB, false),
+  ]);
+  return c.html(<StockPage s={c.get('settings')} origin={storeOrigin(c)} m={m} items={result.items} total={result.total} page={result.page} pages={result.pages} q={q} categoryId={categoryId} categories={categories} url={url} />);
+});
+
+admin.get('/stock/:id{[0-9]+}', async (c) => {
+  const m = stockMember(c);
+  const p = await getProductById(c.env.DB, Number(c.req.param('id')));
+  if (!p || !(p.published || m.perms.hidden || p.added_by === m.id)) return c.notFound();
+  const images = await productImages(c.env.DB, p.id);
+  return c.html(<StockView s={c.get('settings')} origin={storeOrigin(c)} m={m} p={p} images={images} />);
 });
 
 /* ------------------------------------------------------------------ */
@@ -1347,3 +1477,6 @@ admin.post('/usage/check', async (c) => {
   if (Date.now() - last > 60_000) await refreshUsage(c.env);
   return c.redirect('/admin/usage?n=checked');
 });
+
+// The owner's Sales team page (template 1.8), behind the same sign-in and access checks.
+admin.route('/team', team);

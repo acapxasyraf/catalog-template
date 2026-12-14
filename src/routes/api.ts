@@ -1,5 +1,7 @@
 import { Hono } from 'hono';
+import { getCookie } from 'hono/cookie';
 import { recordEnquiry } from '../lib/enquiries';
+import { REP_COOKIE, activeRep } from '../lib/team';
 import type { AppEnv } from '../lib/types';
 
 export const api = new Hono<AppEnv>();
@@ -18,6 +20,8 @@ api.post('/enquiry', async (c) => {
     c.env.DB,
     { ip: c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? 'local', ua: c.req.header('user-agent') ?? '' },
     body,
+    // The salesperson whose link brought the buyer (template 1.8).
+    await activeRep(c.env, c.get('settings'), getCookie(c, REP_COOKIE)),
   );
   return c.body(null, 204);
 });

@@ -9,7 +9,7 @@ import { Pagination } from '../site/components';
 import { AdminLayout, MeterBar, formatAmount } from './layout';
 import { methodLabel } from './pages';
 
-export function InboxPage({ s, url, filters, result, productTitle, notice }: { s: Settings; url: URL; filters: InboxFilters; result: { items: InboxRow[]; total: number; page: number; pages: number }; productTitle?: string | null; notice?: string }) {
+export function InboxPage({ s, url, filters, result, productTitle, notice, members = [] }: { s: Settings; url: URL; filters: InboxFilters; result: { items: InboxRow[]; total: number; page: number; pages: number }; productTitle?: string | null; notice?: string; members?: { id: number; name: string }[] }) {
   const t = tr(s);
   const w = words(s);
   const locale = dateLocale(ui(s).lang);
@@ -20,15 +20,19 @@ export function InboxPage({ s, url, filters, result, productTitle, notice }: { s
   if (filters.method) query.set('method', filters.method);
   if (filters.productId) query.set('product', String(filters.productId));
   if (filters.days !== 30) query.set('days', String(filters.days));
+  // Sales team (template 1.8): a salesperson sees "Leads"; who brought each lead is shown and can be filtered.
+  const sales = s.admin?.sales;
+  const repFilter = members.length > 0 && (!sales || sales.perms.leads === 'all');
+  if (repFilter && filters.rep) query.set('rep', String(filters.rep));
   const back = `/admin/enquiries${query.size ? `?${query}` : ''}`;
   const newOnPage = result.items.filter((r) => r.status === 'new').length;
   return (
     <AdminLayout
       s={s}
-      title={t('Enquiries')}
+      title={sales ? t('Leads') : t('Enquiries')}
       section="enquiries"
       notice={notice}
-      actions={<a class="btn btn-ghost" href={`/admin/enquiries/export.csv${query.size ? `?${query}` : ''}`}><IconDownload size={18} /> {t('Export')}</a>}
+      actions={sales ? undefined : <a class="btn btn-ghost" href={`/admin/enquiries/export.csv${query.size ? `?${query}` : ''}`}><IconDownload size={18} /> {t('Export')}</a>}
     >
       <p class="muted">{t('Every tap on a WhatsApp, Call, SMS or Email button. The conversation itself happens in that app; use this list to follow up and keep notes.')}</p>
       <form class="admin-filter" method="get" data-autosubmit>
@@ -44,6 +48,13 @@ export function InboxPage({ s, url, filters, result, productTitle, notice }: { s
         <select name="days" aria-label={t('Period')}>
           {[[7, t('Last 7 days')], [30, t('Last 30 days')], [90, t('Last 90 days')], [0, t('All time')]].map(([v, l]) => <option value={v} selected={filters.days === v}>{l}</option>)}
         </select>
+        {repFilter && (
+          <select name="rep" aria-label={t('Salesperson')}>
+            <option value="" selected={!filters.rep}>{t('Every salesperson')}</option>
+            <option value="-1" selected={filters.rep === -1}>{t('No salesperson (the store)')}</option>
+            {members.map((m) => <option value={m.id} selected={filters.rep === m.id}>{m.name}</option>)}
+          </select>
+        )}
         {filters.productId && <input type="hidden" name="product" value={filters.productId} />}
       </form>
       {filters.productId && (
@@ -55,12 +66,13 @@ export function InboxPage({ s, url, filters, result, productTitle, notice }: { s
 
       <div class="inbox-bar">
         <span class="muted">{result.total === 1 ? t('1 enquiry') : t('{n} enquiries', { n: result.total })}</span>
-        {filters.status !== 'done' && newOnPage > 0 && (
+        {!sales && filters.status !== 'done' && newOnPage > 0 && (
           <form method="post" action="/admin/enquiries/done-all">
             <input type="hidden" name="back" value={back} />
             <input type="hidden" name="method" value={filters.method} />
             <input type="hidden" name="product" value={filters.productId ?? ''} />
             <input type="hidden" name="days" value={filters.days} />
+            <input type="hidden" name="rep" value={filters.rep || ''} />
             <button class="btn btn-outline btn-sm" type="submit">{t('Mark all as handled')}</button>
           </form>
         )}
@@ -79,7 +91,7 @@ export function InboxPage({ s, url, filters, result, productTitle, notice }: { s
                   <div class="inbox-main">
                     <div class="inbox-what">
                       {r.title ? (
-                        <a class="inbox-product" href={`/admin/products/${r.product_id}`}>
+                        <a class="inbox-product" href={sales ? `/admin/stock/${r.product_id}` : `/admin/products/${r.product_id}`}>
                           <img src={mediaUrl(r.image_key)} alt="" width={36} height={36} loading="lazy" />
                           <strong>{r.title}</strong>
                           {option && <span class="muted"> · {option}</span>}
@@ -93,6 +105,7 @@ export function InboxPage({ s, url, filters, result, productTitle, notice }: { s
                       {' · '}{methodLabel(t, r.method)}
                       {' · '}<span title={t('The same code on the same day means the same visitor.')}>{t('Visitor {code}', { code: r.visitor.slice(0, 4).toUpperCase() })}</span>
                       {isLang(r.lang) && <> · {LANGS[r.lang].short}</>}
+                      {r.team_member_name && <> · <span class="inbox-rep" data-rep-name>{t('via {name}', { name: r.team_member_name })}</span></>}
                     </div>
                     <form method="post" action={`/admin/enquiries/${r.id}`} class="inbox-note">
                       <input type="hidden" name="back" value={`${back}#e${r.id}`} />

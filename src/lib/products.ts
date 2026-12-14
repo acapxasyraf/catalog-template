@@ -31,6 +31,8 @@ export type ListOptions = {
   inStock?: boolean;
   /** Detail filters, by field key: standard values as in products.facets ({ transmission: 'auto' }). */
   facets?: Record<string, string>;
+  /** A salesperson's view (template 1.8): without "hidden", only listings on the site and the ones they added. */
+  visibleTo?: { memberId: number; hidden: boolean };
 };
 
 export const SORTS: Record<string, string> = {
@@ -62,6 +64,10 @@ function filters(o: ListOptions, ignoreCategory = false, ignoreFacet: string | t
     params.push(match);
   }
   if (!o.includeUnpublished) where.push('p.published = 1');
+  if (o.visibleTo && !o.visibleTo.hidden) {
+    where.push('(p.published = 1 OR p.added_by = ?)');
+    params.push(o.visibleTo.memberId);
+  }
   if (o.status === 'published') where.push('p.published = 1');
   if (o.status === 'draft') where.push('p.published = 0');
   if (o.status === 'featured') where.push('p.featured = 1');

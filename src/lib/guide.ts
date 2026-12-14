@@ -157,14 +157,51 @@ export const TOUR: TourStep[] = [
   },
 ];
 
-/** The steps this store shows: the support step only when it is connected to a hub. */
-export const tourSteps = (hub: boolean) => TOUR.filter((st) => hub || !st.hub);
+/** A salesperson's first-login tour (template 1.8): all on their overview. */
+export const SALES_TOUR: TourStep[] = [
+  {
+    id: 'sales-welcome', page: '/admin',
+    title: { en: 'Welcome to the sales team', ms: 'Selamat datang ke pasukan jualan' },
+    text: {
+      en: 'Here you find your own link and the stock you can share with buyers. Three quick steps.',
+      ms: 'Di sini anda dapati pautan anda sendiri dan stok yang boleh anda kongsi dengan pembeli. Tiga langkah ringkas.',
+    },
+  },
+  {
+    id: 'sales-link', page: '/admin', target: ['[data-tour="rep-link"]'],
+    title: { en: 'Your link', ms: 'Pautan anda' },
+    text: {
+      en: 'Buyers who open your link reach you on WhatsApp and by phone for 30 days, and their enquiries count as yours. Share it, or let a buyer scan the QR code.',
+      ms: 'Pembeli yang membuka pautan anda akan menghubungi anda melalui WhatsApp dan telefon selama 30 hari, dan pertanyaan mereka dikira sebagai milik anda. Kongsikannya, atau biar pembeli mengimbas kod QR.',
+    },
+  },
+  {
+    id: 'sales-share', page: '/admin', target: ['[data-tour="rep-stock"]'],
+    title: { en: 'Share a {one}', ms: 'Kongsi {one}' },
+    text: {
+      en: 'Share opens WhatsApp with the {one}, its price and your link, ready to send. Stock in the menu has everything you can see.',
+      ms: 'Kongsi membuka WhatsApp dengan {one} itu, harganya dan pautan anda, sedia untuk dihantar. Stok dalam menu ada semua yang boleh anda lihat.',
+    },
+  },
+  {
+    id: 'sales-done', page: '/admin',
+    title: { en: 'You’re ready', ms: 'Anda sudah sedia' },
+    text: {
+      en: 'Buyers who contact you are listed under Leads, where you can keep notes. Help is under Guide in the menu.',
+      ms: 'Pembeli yang menghubungi anda disenaraikan di bawah Petunjuk, di mana anda boleh menyimpan nota. Bantuan ada di bawah Panduan dalam menu.',
+    },
+  },
+];
+
+/** The steps this admin shows: the support step only when it is connected to a hub; salespeople get their own. */
+export const tourSteps = (hub: boolean, sales = false) => (sales ? SALES_TOUR : TOUR.filter((st) => hub || !st.hub));
 
 /** Puts the store's own words into a guide text. */
 export const fill = (text: string, w: Record<string, string>) => text.replace(/\{(one|many|One|Many)\}/g, (_, k: string) => w[k] ?? k);
 
 export type Block = { p: L } | { steps: L[] } | { tip: L };
-export type Article = { id: string; title: L; summary: L; body: Block[] };
+/** for: who sees the article (default the owner); team: only when the sales team is on. */
+export type Article = { id: string; title: L; summary: L; body: Block[]; for?: 'owner' | 'sales'; team?: boolean };
 
 export const ARTICLES: Article[] = [
   {
@@ -318,6 +355,48 @@ export const ARTICLES: Article[] = [
     ],
   },
   {
+    id: 'team', team: true,
+    title: { en: 'Sales team', ms: 'Pasukan jualan' },
+    summary: { en: 'Salespeople with their own login and link, and who brought each lead.', ms: 'Jurujual dengan log masuk dan pautan sendiri, dan siapa yang membawa setiap petunjuk.' },
+    body: [
+      { p: { en: 'Add each salesperson in Sales team with their name, WhatsApp number and login email. They get a link to set their password: send it to them on WhatsApp from the same page.', ms: 'Tambah setiap jurujual dalam Pasukan jualan dengan nama, nombor WhatsApp dan e-mel log masuk mereka. Mereka mendapat pautan untuk menetapkan kata laluan: hantarkannya melalui WhatsApp dari halaman yang sama.' } },
+      { steps: [
+        { en: 'Choose what each one can see and do: {many} hidden from the store, the lowest price, private notes, their own leads or everyone’s, and adding or editing {many}.', ms: 'Pilih apa yang setiap seorang boleh lihat dan buat: {many} yang disembunyikan dari kedai, harga terendah, nota peribadi, petunjuk mereka sendiri atau semua, dan menambah atau menyunting {many}.' },
+        { en: 'Each salesperson has a personal link, with a QR code on their overview. Buyers who open it reach that salesperson on WhatsApp and by phone for 30 days, and their enquiries carry the salesperson’s name.', ms: 'Setiap jurujual ada pautan peribadi, dengan kod QR di halaman ringkasan mereka. Pembeli yang membukanya akan menghubungi jurujual itu melalui WhatsApp dan telefon selama 30 hari, dan pertanyaan mereka membawa nama jurujual itu.' },
+        { en: 'See who brought what on the Overview (Leads by salesperson) and in Enquiries, which you can filter by salesperson.', ms: 'Lihat siapa membawa apa di Ringkasan (Petunjuk mengikut jurujual) dan dalam Pertanyaan, yang boleh ditapis mengikut jurujual.' },
+      ] },
+      { p: { en: 'Lowest price and Private note on each {one} are only for you and the salespeople you allow. Buyers, search engines and AI assistants never see them. {Many} a salesperson adds stay hidden until you show them.', ms: 'Harga terendah dan Nota peribadi pada setiap {one} hanya untuk anda dan jurujual yang anda benarkan. Pembeli, enjin carian dan pembantu AI tidak pernah melihatnya. {Many} yang ditambah oleh jurujual kekal tersembunyi sehingga anda memaparkannya.' } },
+      { tip: { en: 'When someone leaves, switch them off: they are signed out at once and their link goes to your own number. Their past leads keep their name.', ms: 'Apabila seseorang berhenti, matikan mereka: mereka dilog keluar serta-merta dan pautan mereka pergi ke nombor anda sendiri. Petunjuk lama mereka kekal dengan nama mereka.' } },
+    ],
+  },
+  {
+    id: 'sales-link', for: 'sales',
+    title: { en: 'Your link and sharing', ms: 'Pautan anda dan perkongsian' },
+    summary: { en: 'How buyers reach you, and sharing {many} on WhatsApp.', ms: 'Cara pembeli menghubungi anda, dan berkongsi {many} di WhatsApp.' },
+    body: [
+      { p: { en: 'Your overview shows your personal link. Buyers who open it, or any {one} you share, reach you on WhatsApp and by phone for 30 days, and every enquiry they make counts as yours.', ms: 'Halaman ringkasan anda memaparkan pautan peribadi anda. Pembeli yang membukanya, atau mana-mana {one} yang anda kongsi, akan menghubungi anda melalui WhatsApp dan telefon selama 30 hari, dan setiap pertanyaan mereka dikira sebagai milik anda.' } },
+      { steps: [
+        { en: 'In Stock, find the {one} and tap Share. WhatsApp opens with its name, price and your link; pick the buyer and send.', ms: 'Dalam Stok, cari {one} itu dan tekan Kongsi. WhatsApp dibuka dengan nama, harga dan pautan anda; pilih pembeli dan hantar.' },
+        { en: 'To give your link in person, open “Show QR code” on your overview and let the buyer scan it.', ms: 'Untuk memberi pautan anda secara bersemuka, buka “Tunjuk kod QR” di halaman ringkasan anda dan biar pembeli mengimbasnya.' },
+        { en: 'Copy link copies your link to that {one}, for Facebook, Instagram or any message.', ms: 'Salin pautan menyalin pautan anda ke {one} itu, untuk Facebook, Instagram atau apa-apa mesej.' },
+      ] },
+      { tip: { en: '{Many} marked “Not on the site” are hidden from buyers. You can see them, but they cannot be shared until the owner shows them.', ms: '{Many} bertanda “Tiada di laman” disembunyikan daripada pembeli. Anda boleh melihatnya, tetapi ia tidak boleh dikongsi sehingga pemilik memaparkannya.' } },
+    ],
+  },
+  {
+    id: 'sales-leads', for: 'sales',
+    title: { en: 'Leads and your password', ms: 'Petunjuk dan kata laluan anda' },
+    summary: { en: 'Buyers who contacted you, notes, and a forgotten password.', ms: 'Pembeli yang menghubungi anda, nota, dan kata laluan yang terlupa.' },
+    body: [
+      { p: { en: 'Leads lists every tap on WhatsApp, Call, SMS or Email by buyers who came through your link, or everyone’s if the owner allows it. The chat itself happens in WhatsApp or on the phone.', ms: 'Petunjuk menyenaraikan setiap tekanan pada WhatsApp, Panggil, SMS atau E-mel oleh pembeli yang datang melalui pautan anda, atau semua jika pemilik membenarkannya. Perbualan itu sendiri berlaku dalam WhatsApp atau di telefon.' } },
+      { steps: [
+        { en: 'Add a note to remember who it was and what they asked.', ms: 'Tambah nota untuk mengingati siapa mereka dan apa yang mereka tanya.' },
+        { en: 'Mark handled once you have replied, so the list shows what is still new.', ms: 'Tandakan selesai setelah anda membalas, supaya senarai menunjukkan apa yang masih baharu.' },
+      ] },
+      { tip: { en: 'Forgot your password? Tap “Forgot password?” on the login page and your store owner sends you a new link.', ms: 'Terlupa kata laluan? Tekan “Lupa kata laluan?” di halaman log masuk dan pemilik kedai akan menghantar pautan baharu kepada anda.' } },
+    ],
+  },
+  {
     id: 'usage',
     title: { en: 'Usage and free limits', ms: 'Penggunaan dan had percuma' },
     summary: { en: 'How close the store is to the free allowance.', ms: 'Sejauh mana kedai menghampiri had percuma.' },
@@ -344,5 +423,12 @@ export const ARTICLES: Article[] = [
 /** The article the Help link on each admin page opens. */
 export const HELP_FOR: Record<string, string> = {
   dashboard: 'visits', products: 'listings', enquiries: 'enquiries', categories: 'categories', settings: 'settings',
-  appearance: 'appearance', texts: 'texts', usage: 'usage', account: 'account', guide: 'start', seo: 'seo',
+  appearance: 'appearance', texts: 'texts', usage: 'usage', account: 'account', guide: 'start', seo: 'seo', team: 'team',
 };
+
+/** The Help link for a salesperson. */
+export const SALES_HELP: Record<string, string> = { dashboard: 'sales-link', stock: 'sales-link', products: 'sales-link', enquiries: 'sales-leads', account: 'sales-leads', guide: 'sales-link' };
+
+/** The articles this admin shows: a salesperson's own, or the owner's (Sales team only while it is on). */
+export const articlesFor = (s: { admin?: { sales?: unknown; team: boolean } }) =>
+  s.admin?.sales ? ARTICLES.filter((a) => a.for === 'sales') : ARTICLES.filter((a) => a.for !== 'sales' && (!a.team || s.admin?.team));

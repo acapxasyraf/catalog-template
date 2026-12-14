@@ -1,5 +1,5 @@
 /** The store's activity log: what owners and support did in the admin, and enquiries. The hub copies it. */
-export type Actor = 'owner' | 'support' | 'visitor' | 'system';
+export type Actor = 'owner' | 'support' | 'visitor' | 'system' | 'sales';
 export type ActivityRow = { id: number; at: string; actor: Actor; action: string; detail: string };
 
 export const logActivity = (db: D1Database, actor: Actor, action: string, detail = '') =>

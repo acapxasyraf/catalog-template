@@ -34,6 +34,8 @@ export type Ui = {
   other: Lang | null;
   /** A store page (not admin): the seller's own wording applies. */
   site?: boolean;
+  /** The salesperson whose link brought this visitor (template 1.8): contact buttons reach them. */
+  rep?: { id: number; name: string; code: string; whatsapp: string; phone: string; photo: string } | null;
 };
 
 /** Anything that carries the page language: the settings object, usually. */

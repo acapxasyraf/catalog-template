@@ -107,19 +107,23 @@ export function contactLinks(s: Settings, product?: { title: string; price: stri
     : t('Hi {store}, I have a question.', { store: s.storeName });
   const out: ContactLink[] = [];
   const m = s.contactMethods;
-  if (m.whatsapp && s.whatsapp) {
+  // A buyer who came through a salesperson's link reaches that salesperson (template 1.8); email stays the store's.
+  const rep = s.ui?.rep;
+  const whatsapp = rep?.whatsapp || s.whatsapp;
+  const phone = rep ? rep.phone || rep.whatsapp : s.phone;
+  if (m.whatsapp && whatsapp) {
     out.push({
       method: 'whatsapp',
       label: 'WhatsApp',
       hint: product ? t('Opens a chat with a link to this page') : t('Opens a chat'),
-      href: `https://wa.me/${intlNumber(s.whatsapp, s.countryCode)}?text=${encodeURIComponent(message)}`,
+      href: `https://wa.me/${intlNumber(whatsapp, s.countryCode)}?text=${encodeURIComponent(message)}`,
     });
   }
-  if (m.call && s.phone) {
-    out.push({ method: 'call', label: t('Call'), hint: s.phone, href: `tel:+${intlNumber(s.phone, s.countryCode)}` });
+  if (m.call && phone) {
+    out.push({ method: 'call', label: t('Call'), hint: phone, href: `tel:+${intlNumber(phone, s.countryCode)}` });
   }
-  if (m.sms && s.phone) {
-    out.push({ method: 'sms', label: 'SMS', hint: product ? t('Text message with a link to this page') : t('Text message'), href: `sms:+${intlNumber(s.phone, s.countryCode)}?&body=${encodeURIComponent(message)}` });
+  if (m.sms && phone) {
+    out.push({ method: 'sms', label: 'SMS', hint: product ? t('Text message with a link to this page') : t('Text message'), href: `sms:+${intlNumber(phone, s.countryCode)}?&body=${encodeURIComponent(message)}` });
   }
   if (m.email && s.email) {
     const subject = product ? t('Enquiry: {product}', { product: product.title }) : t('Enquiry for {store}', { store: s.storeName });

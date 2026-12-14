@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { setCookie } from 'hono/cookie';
+import { REP_COOKIE, REP_DAYS, activeRep } from '../lib/team';
 import { placeholderSvg } from '../lib/placeholder';
 import {
   categoryCounts, correctQuery, facetCounts, featuredProducts, getProductBySlug, listCategories, listProducts, newestProducts,
@@ -194,6 +196,15 @@ const SITEMAP_CHUNK = 5000;
 const xml = (body: string) =>
   new Response(`<?xml version="1.0" encoding="UTF-8"?>\n${body}`, { headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600' } });
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// A salesperson's link (template 1.8): remembers them on this phone for 30 days, then opens the home page.
+site.get('/s/:code{[a-z0-9-]{1,40}}', async (c) => {
+  const s = c.get('settings');
+  const rep = await activeRep(c.env, s, c.req.param('code'));
+  if (rep) setCookie(c, REP_COOKIE, rep.code, { path: '/', maxAge: REP_DAYS * 86400, sameSite: 'Lax', httpOnly: true, secure: new URL(c.req.url).protocol === 'https:' });
+  c.header('X-Robots-Tag', 'noindex');
+  return c.redirect(`${s.ui?.base ?? ''}/`, 302);
+});
 
 site.get('/robots.txt', (c) => c.text(robotsTxt(c.get('settings'), new URL(c.req.url).origin), 200, { 'Cache-Control': 'public, max-age=3600' }));
 

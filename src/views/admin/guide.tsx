@@ -1,5 +1,5 @@
 import type { Settings } from '../../lib/types';
-import { ARTICLES, fill, type Block } from '../../lib/guide';
+import { articlesFor, fill, type Block } from '../../lib/guide';
 import { tr, ui } from '../../lib/i18n';
 import { words } from '../../lib/wording';
 import { AdminLayout, IconHelp } from './layout';
@@ -13,6 +13,7 @@ export function GuidePage({ s, notice }: { s: Settings; notice?: string }) {
   const blockText = (b: Block) => ('p' in b ? b.p[lang] : 'tip' in b ? b.tip[lang] : b.steps.map((x) => x[lang]).join(' '));
   const support = !!s.admin?.support;
   const touring = !!s.admin?.tour;
+  const articles = articlesFor(s);
   return (
     <AdminLayout s={s} title={t('Guide')} section="guide" notice={notice}>
       <section class="panel guide-intro">
@@ -29,7 +30,7 @@ export function GuidePage({ s, notice }: { s: Settings; notice?: string }) {
           )}
         </div>
         <ul class="guide-toc">
-          {ARTICLES.map((a) => (
+          {articles.map((a) => (
             <li data-guide-item={a.id}>
               <a href={`#${a.id}`}>
                 <strong>{f(a.title[lang])}</strong>
@@ -41,7 +42,7 @@ export function GuidePage({ s, notice }: { s: Settings; notice?: string }) {
         <p class="muted guide-none" data-guide-none hidden>{t('Nothing in the guide matches that. Try another word.')}</p>
       </section>
 
-      {ARTICLES.map((a) => (
+      {articles.map((a) => (
         <article
           class="panel guide-article"
           id={a.id}

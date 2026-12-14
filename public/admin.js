@@ -527,6 +527,31 @@
     }).catch(() => {});
   }
 
+  // ----- Copy buttons (Sales team links) -----
+  const copied = (btn, text) => {
+    const done = () => {
+      const was = btn.textContent;
+      btn.textContent = btn.dataset.done || '✓';
+      setTimeout(() => { btn.textContent = was; }, 1600);
+    };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, () => {});
+    else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.append(ta);
+      ta.select();
+      try { document.execCommand('copy'); done(); } catch {}
+      ta.parentNode.removeChild(ta);
+    }
+  };
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-copy], [data-copy-text]');
+    if (!btn) return;
+    const src = btn.dataset.copyText ?? btn.closest('.copy-row')?.querySelector('[data-copy-source]')?.value;
+    if (src) copied(btn, src);
+  });
+  $$('[data-copy-source]').forEach((i) => i.addEventListener('focus', () => i.select()));
+
   // Remove ?n= from the address bar so a refresh doesn't repeat the message.
   if (location.search.includes('n=')) {
     const u = new URL(location.href);

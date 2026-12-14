@@ -525,3 +525,59 @@ form.inline { display: inline; margin: 0; }
 .seo-links li { display: grid; gap: 2px; }
 .seo-links code { font-size: .8125rem; color: var(--ink-2); overflow-wrap: anywhere; }
 .seo-links .link { display: inline-flex; gap: 4px; align-items: center; font-weight: 600; width: fit-content; }
+
+/* ----- Sales team (template 1.8) ----- */
+.avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; background: var(--line); }
+.avatar-initials { display: inline-grid; place-items: center; font-weight: 600; font-size: .875rem; color: #fff; background: var(--brand); }
+.team-count { font-weight: 600; margin: 0 0 12px; }
+.team-list { list-style: none; padding: 0; margin: 0 0 20px; display: grid; gap: 10px; }
+.team-member details { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.team-member summary { display: flex; align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer; list-style: none; flex-wrap: wrap; }
+.team-member summary::-webkit-details-marker { display: none; }
+.team-member.is-off summary { opacity: .65; }
+.team-who { display: grid; gap: 2px; flex: 1 1 200px; min-width: 0; }
+.team-who .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-body { padding: 4px 14px 16px; border-top: 1px solid var(--line); }
+.team-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.chip { font-size: .75rem; padding: 3px 9px; border-radius: 999px; background: var(--line); white-space: nowrap; }
+.chip-ok { background: color-mix(in srgb, #16a34a 15%, transparent); color: #15803d; }
+.chip-muted { color: var(--ink-3); }
+.perm-fields { border: 0; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
+.perm-fields legend { font-weight: 600; margin-bottom: 6px; }
+.field-inline { display: flex; align-items: center; gap: 10px; }
+.field-inline select { width: auto; }
+.panel-highlight { border-color: var(--brand); }
+.panel-private { border-style: dashed; }
+.copy-row { display: flex; gap: 8px; margin: 10px 0; }
+.copy-row input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .875rem; }
+.inline-form { display: inline; margin-left: 8px; }
+.btn-wa { background: var(--wa); color: #fff; border-color: var(--wa); }
+.btn-wa:hover { background: #1ebe5b; color: #fff; }
+.rep-link-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.rep-qr { margin-top: 14px; }
+.rep-qr summary { cursor: pointer; font-weight: 500; }
+.qr { margin: 12px 0 4px; }
+.qr svg { width: min(240px, 70vw); height: auto; border-radius: 8px; }
+.rep-stats { font-size: 1.0625rem; }
+.stock-search { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.stock-search .search-field { flex: 1 1 220px; }
+.stock-list { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; }
+.stock-row { display: flex; align-items: center; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; flex-wrap: wrap; }
+.stock-main { display: flex; gap: 12px; align-items: center; flex: 1 1 260px; min-width: 0; color: inherit; text-decoration: none; }
+.stock-main img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; flex: none; background: var(--line); }
+.stock-text { display: grid; gap: 2px; min-width: 0; }
+.stock-text strong { overflow: hidden; text-overflow: ellipsis; }
+.stock-price { font-weight: 600; }
+.stock-lowest { color: #b45309; }
+.stock-badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.stock-actions, .share-buttons { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.stock-view { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 860px) { .stock-view { grid-template-columns: 1fr; } }
+.stock-photos { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.stock-photos img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; }
+.stock-price-lg { font-size: 1.5rem; font-weight: 700; margin: 0 0 6px; }
+.private-note { background: color-mix(in srgb, #b45309 10%, transparent); border-radius: 8px; padding: 10px 12px; margin: 12px 0; }
+.private-note p { margin: 4px 0 0; white-space: pre-line; }
+.team-leads { list-style: none; padding: 0; margin: 0; display: grid; gap: 2px; }
+.team-leads a { display: flex; justify-content: space-between; gap: 12px; padding: 8px 4px; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
+.team-leads li:last-child a { border-bottom: 0; color: var(--ink-3); }

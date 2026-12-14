@@ -5,9 +5,9 @@ import { contactLinks, mediaUrl, onColor, shareImage } from '../../lib/util';
 import { clientTextsJson, LANGS, href, hrefIn, storeText, tr, translator, ui, type Lang } from '../../lib/i18n';
 import { words } from '../../lib/wording';
 import { FONTS, appearanceAttrs } from '../../lib/appearance';
-import { IconDownload, IconGrid, IconHome, IconSearch, IconStore, contactIcon } from '../icons';
+import { IconDownload, IconGrid, IconHome, IconSearch, IconStore, IconWhatsapp, contactIcon } from '../icons';
 
-export const ASSET_VERSION = '16';
+export const ASSET_VERSION = '17';
 
 export function Monogram({ s, size = 40 }: { s: Settings; size?: number }) {
   if (s.logoKey) return <img class="brand-logo" src={mediaUrl(s.logoKey)} alt="" width={size} height={size} />;
@@ -131,6 +131,19 @@ export function Layout({ s, title, description, image, nav = '', children, q = '
             </div>
           </header>
 
+          {u.rep && (
+            <div class="rep-bar" data-rep={u.rep.code}>
+              <div class="rep-bar-in">
+                {u.rep.photo ? <img class="rep-photo" src={`/media/${u.rep.photo}`} alt="" width={32} height={32} /> : <span class="rep-photo rep-initial" aria-hidden="true">{u.rep.name.slice(0, 1).toUpperCase()}</span>}
+                <span>{t('Your salesperson: {name}', { name: u.rep.name })}</span>
+                {links.find((l) => l.method === 'whatsapp') && (
+                  <a class="rep-wa" href={links.find((l) => l.method === 'whatsapp')!.href} target="_blank" rel="noopener" data-track="whatsapp">
+                    <IconWhatsapp size={16} /> <span>WhatsApp</span>
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
           <main id="main">{children}</main>
 
           <footer class="footer">

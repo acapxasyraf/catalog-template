@@ -49,6 +49,7 @@ There is no separate frontend build. `wrangler deploy` ships everything.
 - Account: change password, recent activity (yours, support's and enquiries), support access switch, log out
 - Admin tour and guide: a step-by-step tour on the owner's first login (required once), and a searchable guide in English and Malay with a Help button on every page. See *Admin tour and guide* below
 - Forgotten password: “Forgot password?” sends a request to the hub; see *Hub* below
+- Sales team (switched on per store from the hub): salespeople with their own login that shows only what the owner allows, a personal link that sends buyers to their WhatsApp, and leads counted per salesperson. See *Sales team* below
 
 ## Run locally
 
@@ -246,7 +247,7 @@ joins it with two settings:
 With both set, `scripts/deploy.mjs` creates a key for the store on every deploy, saves it as the
 `HUB_SECRET` secret and registers the store with the hub. Requests between them are signed with that
 key (HMAC-SHA256, refused after five minutes; `src/lib/hub-sign.ts`), at `/api/hub/status`,
-`/api/hub/login-link` and `/api/hub/reset-link`. Without `HUB_SECRET` those addresses answer 404.
+`/api/hub/login-link`, `/api/hub/reset-link` and `/api/hub/features`. Without `HUB_SECRET` those addresses answer 404.
 
 What the owner sees and controls:
 - **Forgot password?** on the login page sends a request to the hub. The person who looks after
@@ -287,6 +288,41 @@ Change both in **Store settings → Store details**. Phone and WhatsApp numbers 
 way (`012-345 6789`): numbers starting with 0 get the **country calling code** (default `60`) in
 WhatsApp, call and SMS links.
 
+## Sales team
+
+Switched on for a store from the hub (**Features → Sales team**, with an optional limit on how many
+salespeople); off everywhere until then, and off again if the store loses its `HUB_SECRET`. When it
+is on, the owner gets **Sales team** in the admin menu.
+
+**Owner, on the Sales team page**
+- Add a salesperson: name, login email, WhatsApp, an optional phone for calls and photo. The page
+  gives a one-time link (24 hours) to send them on WhatsApp; opening it sets their password and
+  signs them in. **New password link** makes another (their “Forgot password?” comes to the owner,
+  not the hub).
+- What each one can see and do: hidden listings, the lowest price, private notes, leads (none,
+  only the buyers they bring, or everyone's), and adding and editing listings.
+- Switch someone off (signed out at once; their link goes to the store's own number) or remove them
+  (their login, link and photo go; their past leads keep their name).
+
+**Salesperson**
+- Menu: Overview, Stock, Leads (if allowed), Account, Guide, and a short tour of their own on the
+  first login.
+- Overview: their personal link (`/s/<code>`, also `?s=<code>` on any page) with WhatsApp share,
+  copy and a QR code, and their latest leads.
+- Stock: every listing on the site, plus hidden ones if allowed, with WhatsApp share buttons that
+  carry their link. The lowest price and private note show read-only when allowed.
+- With editing allowed they can change a listing's text, details, price, availability and photos.
+  They cannot show, hide, feature, duplicate or delete, and listings they add stay hidden until the
+  owner shows them (marked “Added by …” in the owner's list).
+
+**Buyers** who open a salesperson's link see “Your salesperson: …” on every page for 30 days (the
+`rep` cookie; the latest link wins). WhatsApp, call and SMS buttons go to that salesperson; email
+stays the store's. Every enquiry is recorded with the salesperson, so the owner sees leads per
+salesperson on the Overview and in Enquiries (filter and CSV column).
+
+**Owner-only listing fields:** each listing has a lowest price and a private note (CSV columns
+`lowest_price` and `private_note`). Buyers never see them.
+
 ## CSV format
 
 Download **Products → Export** for a full example, or **Import → template** for an empty sheet. Only `title` is required for new products. A row with an `id`, or a `slug` that already exists, updates that product. **A column left out of the sheet keeps each product's current value**, so a sheet with just `slug` and `price` changes prices only. An empty cell in a column that is present clears that value.
@@ -300,6 +336,7 @@ Download **Products → Export** for a full example, or **Import → template** 
 | `type` | Listing type: `general`, `vehicle`, `electronics`, `fashion`, `food`, `property`, `service` or `rental`; empty uses the category's type |
 | `details` | The type's detail fields, `Make: Toyota \| Year: 2019 \| Mileage: 45000`. Labels the type does not have are kept as specifications |
 | `specs` | `Material: Stoneware \| Size: 18 cm` |
+| `lowest_price`, `private_note` | Only for the owner and the sales team; never shown to buyers |
 | `images` | Photo addresses separated by `\|`; web addresses are downloaded into R2 (JPEG, PNG, WebP, GIF or AVIF, up to 10 MB) |
 | `option1_name`, `option2_name` | For example `Size` and `Colour` |
 | `variants` | Entries separated by `\|`, each `values; price; availability; SKU`, for example `Small / Blue; 45.00; in_stock; VAS-S-B \| Large / Blue; 65.00; low_stock; VAS-L-B`. An empty price uses the product price. Options that already exist (same values) keep their id and photo, so shared `?v=` links keep working |

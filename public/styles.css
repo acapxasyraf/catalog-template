@@ -641,3 +641,10 @@ img.fade.is-in { opacity: 1; }
 .hours { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .hours th { text-align: left; font-weight: 500; padding: 0 16px 4px 0; color: var(--ink-2); }
 .hours td { padding: 0 0 4px; }
+
+/* Sales team (template 1.8): the salesperson whose link the buyer opened */
+.rep-bar { background: var(--surface); border-bottom: 1px solid var(--line); font-size: .9375rem; }
+.rep-bar-in { max-width: var(--wrap); margin: 0 auto; padding: 8px var(--pad); display: flex; align-items: center; gap: 10px; }
+.rep-photo { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: none; }
+.rep-initial { display: inline-grid; place-items: center; background: var(--ink); color: var(--bg); font-weight: 600; font-size: .875rem; }
+.rep-wa { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: var(--r-pill); background: var(--wa); color: #fff; text-decoration: none; font-weight: 600; font-size: .875rem; white-space: nowrap; }

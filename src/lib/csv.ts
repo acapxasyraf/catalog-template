@@ -47,6 +47,7 @@ export const toCsv = (rows: unknown[][]) => '﻿' + rows.map((r) => r.map(cell).
 export const COLUMNS = [
   'id', 'slug', 'title', 'summary', 'description', 'category', 'price', 'compare_price', 'availability', 'sku',
   'featured', 'published', 'specs', 'images', 'option1_name', 'option2_name', 'variants', 'type', 'details',
+  'lowest_price', 'private_note',
 ] as const;
 
 export const COLUMN_HELP: [string, string][] = [
@@ -62,6 +63,7 @@ export const COLUMN_HELP: [string, string][] = [
   ['variants', msg('One entry per option, separated by |. Each entry: values; price; availability; SKU. Example: Small / Blue; 45.00; in_stock; VAS-S-B | Large / Blue; 65.00; low_stock; VAS-L-B')],
   ['type', msg('Listing type: general, vehicle, electronics, fashion, food, property, service or rental. Leave empty to use the category’s type.')],
   ['details', msg('Detail fields of the type, Label: value pairs separated by |, e.g. Make: Toyota | Year: 2019 | Mileage: 45000. Labels the type does not have are kept as specifications.')],
+  ['lowest_price, private_note', msg('Only for you and your sales team; buyers never see them.')],
 ];
 
 const fmtMoney = (c: number | null) => (c === null ? '' : (c / 100).toFixed(2));
@@ -78,6 +80,7 @@ export function exportRow(origin: string, p: ProductRow & { category_name?: stri
     p.availability, p.sku, p.featured ? 'yes' : 'no', p.published ? 'yes' : 'no',
     parseSpecs(p.specs).map(([k, v]) => `${k}: ${v}`).join(' | '), imageRefs.join(' | '), p.option1_name, p.option2_name, variantText,
     p.kind, details,
+    fmtMoney(p.lowest_cents ?? null), p.private_note ?? '',
   ];
 }
 
@@ -104,6 +107,8 @@ export type PlannedRow = {
   categoryName: string | null; // to create if missing
   images: string[] | null; // null = column absent, leave photos as they are
   variantsGiven: boolean; // false = column absent, keep the product's current variants
+  /** Owner-only fields (template 1.8); a column left out keeps the current value. */
+  privateFields: { lowest_cents?: number | null; private_note?: string };
 };
 
 type Existing = Map<string, ProductRow>; // by id and by slug
@@ -205,6 +210,12 @@ export function planImport(rows: string[][], existingById: Existing, existingByS
       }
       input.attrs = attrs;
     }
+    const privateFields: PlannedRow['privateFields'] = {};
+    if (has('lowest_price')) {
+      privateFields.lowest_cents = parseMoney(get('lowest_price'));
+      if (get('lowest_price') && privateFields.lowest_cents === null) errors.push(t('Price “{price}” is not a number.', { price: get('lowest_price') }));
+    }
+    if (has('private_note')) privateFields.private_note = get('private_note').replace(/\\n/g, '\n').slice(0, 2000);
     if (!input.title) errors.push(t('Title is empty.'));
     plan.push({
       line: idx + 2,
@@ -216,6 +227,7 @@ export function planImport(rows: string[][], existingById: Existing, existingByS
       categoryName,
       images: has('images') ? get('images').split('|').map((s) => s.trim()).filter(Boolean) : null,
       variantsGiven,
+      privateFields,
     });
   });
   return { header, plan, fatal: null };

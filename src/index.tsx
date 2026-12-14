@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { getCookie, setCookie } from 'hono/cookie';
+import { REP_COOKIE, REP_DAYS, activeRep } from './lib/team';
 import { isLang, splitLangPrefix, tr } from './lib/i18n';
 import { refreshUsage } from './lib/usage';
 import { getSettings } from './lib/settings';
@@ -48,6 +50,17 @@ app.use('*', async (c, next) => {
       site: sitePage,
     };
     c.set('settings', s);
+    // Sales team (template 1.8): ?s=<code> remembers the salesperson for 30 days, then the clean address loads.
+    if (sitePage && (c.req.method === 'GET' || c.req.method === 'HEAD')) {
+      const code = url.searchParams.get('s');
+      if (code !== null) {
+        const rep = await activeRep(c.env, s, code);
+        if (rep) setCookie(c, REP_COOKIE, rep.code, { path: '/', maxAge: REP_DAYS * 86400, sameSite: 'Lax', httpOnly: true, secure: url.protocol === 'https:' });
+        url.searchParams.delete('s');
+        return c.redirect(s.ui.base + url.pathname + url.search, 302);
+      }
+      s.ui.rep = await activeRep(c.env, s, getCookie(c, REP_COOKIE));
+    }
     await next();
     // Visit counts for store pages (see src/lib/visits.ts); after the response, so pages never wait for it.
     if (sitePage && shouldCount(c.req.raw, c.res)) {

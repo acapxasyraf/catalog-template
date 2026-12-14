@@ -9,6 +9,8 @@ import { TEMPLATE_VERSION } from '../version';
 import { visitStats } from '../lib/visits';
 import { meterLabel } from '../views/admin/layout';
 import { tr } from '../lib/i18n';
+import { normalizeFeatures } from '../lib/team';
+import { saveFeatures } from '../lib/settings';
 
 /**
  * The hub's view of this store (template 1.5). Every request is signed with HUB_SECRET, the key
@@ -44,7 +46,8 @@ hub.get('/status', async (c) => {
     db.batch([
       db.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE status = 'new'"),
       db.prepare("SELECT id, at, email FROM reset_requests WHERE status = 'open' ORDER BY id DESC LIMIT 10"),
-      db.prepare('SELECT COUNT(*) AS n, MAX(last_login_at) AS last, MIN(guide_done_at) AS guide, COUNT(guide_done_at) AS guided FROM admin_users'),
+      db.prepare("SELECT COUNT(*) AS n, MAX(last_login_at) AS last, MIN(guide_done_at) AS guide, COUNT(guide_done_at) AS guided FROM admin_users WHERE role = 'owner'"),
+      db.prepare('SELECT COUNT(*) AS members, COALESCE(SUM(active), 0) AS active FROM team_members WHERE user_id IS NOT NULL'),
     ]),
   ]);
   const t = tr({ ...s, ui: { ...s.ui!, lang: 'en' } });
@@ -72,6 +75,9 @@ hub.get('/status', async (c) => {
     activity,
     resets: extra[1].results,
     supportAccess: s.supportAccess,
+    // Template 1.8: what the hub switched on, as this store applied it, and the size of the sales team.
+    features: s.features,
+    team: extra[3].results[0] as { members: number; active: number },
     admins: admins.n,
     // When the owner finished the first-login admin tour (null: not yet; every admin account must take it).
     guideDoneAt: admins.n && admins.guided === admins.n ? admins.guide : null,
@@ -79,12 +85,30 @@ hub.get('/status', async (c) => {
   });
 });
 
+/** The owner account the hub acts for. Salespeople never get a hub link: their owner looks after them. */
 async function firstAdmin(db: D1Database, email = '') {
   return (
-    (email ? await db.prepare('SELECT id, email FROM admin_users WHERE email = ?').bind(email.toLowerCase()).first<{ id: number; email: string }>() : null) ??
-    (await db.prepare('SELECT id, email FROM admin_users ORDER BY id LIMIT 1').first<{ id: number; email: string }>())
+    (email ? await db.prepare("SELECT id, email FROM admin_users WHERE email = ? AND role = 'owner'").bind(email.toLowerCase()).first<{ id: number; email: string }>() : null) ??
+    (await db.prepare("SELECT id, email FROM admin_users WHERE role = 'owner' ORDER BY id LIMIT 1").first<{ id: number; email: string }>())
   );
 }
+
+/** The hub switches features on and off for this store (template 1.8). Answers what was applied. */
+hub.post('/features', async (c) => {
+  const db = c.env.DB;
+  const body = (await c.req.json().catch(() => ({}))) as { features?: unknown; by?: unknown };
+  const before = c.get('settings').features;
+  const features = normalizeFeatures(body.features);
+  const by = String(body.by ?? 'support').slice(0, 120);
+  await saveFeatures(db, features);
+  const logs = [];
+  if (features.team.on !== before.team.on) logs.push(logActivity(db, 'support', features.team.on ? 'feature_on' : 'feature_off', `team · ${by}`));
+  else if (features.team.max !== before.team.max) logs.push(logActivity(db, 'support', 'feature_changed', `team · ${features.team.max ?? '∞'} · ${by}`));
+  // Switched off: salespeople are signed out at once (their accounts and links are kept).
+  if (!features.team.on) logs.push(db.prepare("DELETE FROM sessions WHERE user_id IN (SELECT id FROM admin_users WHERE role = 'sales')"));
+  if (logs.length) await db.batch(logs);
+  return c.json({ features });
+});
 
 async function oneTimeLink(db: D1Database, userId: number, kind: 'support' | 'reset', by: string, seconds: number) {
   const token = newToken();

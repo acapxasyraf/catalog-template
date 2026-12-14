@@ -34,6 +34,8 @@ import { isKind, kindOf, parseAttrs } from '../lib/kinds';
 import { GuidePage } from '../views/admin/guide';
 import { listMembers, memberByUser, salesAllowed, teamOn, type Member } from '../lib/team';
 import { team } from './team';
+import { reviews } from './reviews';
+import { publicReviews, reviewsOn, type PublicReview } from '../lib/reviews';
 import { SalesHome, StockPage, StockView } from '../views/admin/sales';
 
 export const admin = new Hono<AppEnv>();
@@ -321,17 +323,19 @@ admin.use('*', async (c, next) => {
   const user = c.get('user');
   // A salesperson counts the leads they can see: their own, or everyone's.
   const mine = user.member && user.member.perms.leads !== 'all';
-  const [usageRow, unread] = await db.batch([
+  const showReviews = !user.member && reviewsOn(c.env, c.get('settings'));
+  const [usageRow, unread, unseen] = await db.batch([
     db.prepare("SELECT value FROM settings WHERE key = 'usage'"),
     mine
       ? db.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE status = 'new' AND team_member_id = ?").bind(user.member!.id)
       : db.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE status = 'new'"),
+    showReviews ? db.prepare('SELECT COUNT(*) AS n FROM reviews WHERE seen_at IS NULL') : db.prepare('SELECT 0 AS n'),
   ]);
   let usage: UsageSnapshot | null = null;
   try { usage = usageRow.results[0] ? JSON.parse((usageRow.results[0] as { value: string }).value) : null; } catch { /* re-measured below */ }
   const hub = !!(c.env.HUB_URL && c.env.HUB_SECRET);
   const unreadN = user.member?.perms.leads === 'none' ? 0 : (unread.results[0] as { n: number }).n;
-  c.get('settings').admin = { usage, unread: unreadN, support: user.support, hub, tour: tourState(user, hub), team: teamOn(c.env, c.get('settings')), sales: user.member };
+  c.get('settings').admin = { usage, unread: unreadN, support: user.support, hub, tour: tourState(user, hub), team: teamOn(c.env, c.get('settings')), sales: user.member, reviews: showReviews, reviewsAsk: reviewsOn(c.env, c.get('settings')), reviewsUnseen: (unseen.results[0] as { n: number }).n };
   // Listings written before this template version are brought in line with their types once.
   await ensureListingsCurrent(db, c.get('settings'));
   // The daily cron keeps this fresh; this covers stores deployed without it.
@@ -1424,13 +1428,15 @@ async function salesHome(c: C, m: Member) {
   const db = c.env.DB;
   const leadWhere = m.perms.leads === 'all' ? '' : 'AND team_member_id = ?';
   const leadArgs = m.perms.leads === 'all' ? [] : [m.id];
-  const [newest, leads] = await Promise.all([
+  const [newest, leads, reviews] = await Promise.all([
     listProducts(db, { page: 1, pageSize: 6, includeUnpublished: true, visibleTo: { memberId: m.id, hidden: m.perms.hidden }, sort: 'newest' }),
     m.perms.leads === 'none'
       ? Promise.resolve(null)
       : db.prepare(`SELECT COUNT(*) AS week, COALESCE(SUM(status = 'new'), 0) AS fresh FROM enquiries WHERE created_at >= datetime('now', '-7 days') ${leadWhere}`).bind(...leadArgs).first<{ week: number; fresh: number }>(),
+    // Reviews (1.9): only what buyers can see, so nothing tells them what the owner hid.
+    reviewsOn(c.env, c.get('settings')) ? publicReviews(db, { team: true, memberId: m.id, perPage: 3 }) : Promise.resolve(null),
   ]);
-  return c.html(<SalesHome s={c.get('settings')} origin={storeOrigin(c)} m={m} leads={leads} newest={newest.items} />);
+  return c.html(<SalesHome s={c.get('settings')} origin={storeOrigin(c)} m={m} leads={leads} newest={newest.items} reviews={reviews} />);
 }
 
 const stockMember = (c: C) => c.get('user').member!;
@@ -1480,3 +1486,5 @@ admin.post('/usage/check', async (c) => {
 
 // The owner's Sales team page (template 1.8), behind the same sign-in and access checks.
 admin.route('/team', team);
+// The owner's Reviews page (template 1.9).
+admin.route('/reviews', reviews);

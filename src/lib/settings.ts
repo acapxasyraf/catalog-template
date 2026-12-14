@@ -5,6 +5,7 @@ import { normalizeAppearance } from './appearance';
 import { AREA_SQFT, DISTANCE_MILES, isKind, kindForWording } from './kinds';
 import { DAYS, DEFAULT_SEO, type Seo } from './types';
 import { normalizeFeatures, type Features } from './team';
+import { normalizeReviewSettings, type ReviewSettings } from './reviews';
 
 /** Only the hub writes these (POST /api/hub/features). */
 export async function saveFeatures(db: D1Database, f: Features) {
@@ -14,14 +15,26 @@ export async function saveFeatures(db: D1Database, f: Features) {
     .run();
 }
 
+/** The owner's review choices (Reviews page). */
+export async function saveReviewSettings(db: D1Database, r: ReviewSettings) {
+  await db
+    .prepare("INSERT INTO settings (key, value) VALUES ('reviews', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(JSON.stringify(normalizeReviewSettings(r)))
+    .run();
+}
+
+const json = (v: string | undefined): unknown => {
+  try { return JSON.parse(v ?? '{}'); } catch { return {}; }
+};
+
 const LEGACY_WORDING: Partial<Settings> = WORDING_PRESETS.find((p) => p.id === 'products')!.wording;
 
 export async function getSettings(db: D1Database): Promise<Settings> {
-  const { results } = await db.prepare("SELECT key, value FROM settings WHERE key IN ('store', 'features')").all<{ key: string; value: string }>();
+  const { results } = await db.prepare("SELECT key, value FROM settings WHERE key IN ('store', 'features', 'reviews')").all<{ key: string; value: string }>();
   const row = results.find((r) => r.key === 'store');
-  let features: unknown = {};
-  try { features = JSON.parse(results.find((r) => r.key === 'features')?.value ?? '{}'); } catch { /* off */ }
-  if (!row) return { ...structuredClone(DEFAULT_SETTINGS), features: normalizeFeatures(features) };
+  const features = json(results.find((r) => r.key === 'features')?.value);
+  const reviews = normalizeReviewSettings(json(results.find((r) => r.key === 'reviews')?.value));
+  if (!row) return { ...structuredClone(DEFAULT_SETTINGS), features: normalizeFeatures(features), reviews };
   let stored: Partial<Settings> = {};
   try { stored = JSON.parse(row.value); } catch { /* fall back to defaults */ }
   // Stores saved before item wording existed (template 1.1 and older) said "products": keep that.
@@ -49,13 +62,14 @@ export async function getSettings(db: D1Database): Promise<Settings> {
     seo: normalizeSeo(stored.seo, stored.locale ?? DEFAULT_SETTINGS.locale),
     texts: { en: { ...(stored.texts?.en ?? {}) }, ms: { ...(stored.texts?.ms ?? {}) } },
     features: normalizeFeatures(features),
+    reviews,
     ui: undefined,
     admin: undefined,
   };
 }
 
 export async function saveSettings(db: D1Database, s: Settings) {
-  const { ui: _ui, admin: _admin, features: _features, ...stored } = s;
+  const { ui: _ui, admin: _admin, features: _features, reviews: _reviews, ...stored } = s;
   await db
     .prepare("INSERT INTO settings (key, value) VALUES ('store', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .bind(JSON.stringify(stored))

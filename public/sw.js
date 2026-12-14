@@ -1,5 +1,5 @@
 // Service worker: offline support and fast repeat visits.
-const VERSION = 'v17';
+const VERSION = 'v18';
 const STATIC = `static-${VERSION}`;
 const PAGES = `pages-${VERSION}`;
 const IMAGES = `images-${VERSION}`;

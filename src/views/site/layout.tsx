@@ -7,7 +7,7 @@ import { words } from '../../lib/wording';
 import { FONTS, appearanceAttrs } from '../../lib/appearance';
 import { IconDownload, IconGrid, IconHome, IconSearch, IconStore, IconWhatsapp, contactIcon } from '../icons';
 
-export const ASSET_VERSION = '17';
+export const ASSET_VERSION = '18';
 
 export function Monogram({ s, size = 40 }: { s: Settings; size?: number }) {
   if (s.logoKey) return <img class="brand-logo" src={mediaUrl(s.logoKey)} alt="" width={size} height={size} />;
@@ -155,6 +155,9 @@ export function Layout({ s, title, description, image, nav = '', children, q = '
                 </a>
                 <p>{tagline}</p>
                 {s.address && <p class="muted">{s.address}</p>}
+                {u.reviews && (u.reviews.count > 0 || u.reviews.open) && (
+                  <p><a class="link" href={h('/reviews')} data-footer-reviews>{u.reviews.count ? t('Reviews ({n})', { n: u.reviews.count }) : t('Reviews')}</a></p>
+                )}
               </div>
               {links.length > 0 && (
                 <div class="footer-contact">

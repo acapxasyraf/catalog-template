@@ -7,6 +7,7 @@ import { words } from '../../lib/wording';
 import { IconClock, IconGlobe, IconPin, IconUser, contactIcon } from '../icons';
 import { Paragraphs } from './components';
 import { Layout, Monogram } from './layout';
+import { ReviewScore } from './reviews';
 
 export function AboutPage({ s, categories, total, canonical }: { s: Settings; categories: Category[]; total: number; canonical: string }) {
   const links = contactLinks(s);
@@ -36,6 +37,7 @@ export function AboutPage({ s, categories, total, canonical }: { s: Settings; ca
             <h1>{s.storeName}</h1>
             <p class="about-tagline">{storeText(s, 'tagline')}</p>
             {s.since && <p class="muted">{t('Selling since {year}', { year: s.since })}</p>}
+            {ui(s).reviews && <ReviewScore s={s} average={ui(s).reviews!.average} count={ui(s).reviews!.count} link />}
           </div>
         </header>
 

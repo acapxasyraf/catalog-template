@@ -1,14 +1,14 @@
 import { raw } from 'hono/html';
 import type { Child } from 'hono/jsx';
 import type { Settings } from '../../lib/types';
-import { IconBox, IconExternal, IconGlobe, IconGrid, IconLogout, IconMail, IconPalette, IconSettings, IconTag, IconText, IconUser, IconUsers } from '../icons';
+import { IconBox, IconExternal, IconGlobe, IconGrid, IconLogout, IconMail, IconPalette, IconSettings, IconTag, IconStar, IconText, IconUser, IconUsers } from '../icons';
 import { ASSET_VERSION, Monogram, themeStyle } from '../site/layout';
 import { words } from '../../lib/wording';
 import { clientTextsJson, tr, ui, type T } from '../../lib/i18n';
 import { BLOCK_AT, level, worst, type Meter } from '../../lib/usage';
 import { HELP_FOR, SALES_HELP, fill, tourSteps } from '../../lib/guide';
 
-export type Section = 'dashboard' | 'products' | 'enquiries' | 'categories' | 'settings' | 'appearance' | 'texts' | 'usage' | 'account' | 'guide' | 'seo' | 'team' | 'stock';
+export type Section = 'dashboard' | 'products' | 'enquiries' | 'categories' | 'settings' | 'appearance' | 'texts' | 'usage' | 'account' | 'guide' | 'seo' | 'team' | 'stock' | 'reviews';
 
 export function AdminShell({ s, title, children }: { s: Settings; title: string; children: Child }) {
   const lang = ui(s).lang;
@@ -57,6 +57,7 @@ export function AdminLayout({ s, title, section, notice, error, children, action
     ['products', words(s).Many, '/admin/products', <IconBox />],
     ['enquiries', t('Enquiries'), '/admin/enquiries', <IconMail />],
     ...(s.admin?.team ? [['team', t('Sales team'), '/admin/team', <IconUsers />] as [Section, string, string, any]] : []),
+    ...(s.admin?.reviews ? [['reviews', t('Reviews'), '/admin/reviews', <IconStar />] as [Section, string, string, any]] : []),
     ['categories', t('Categories'), '/admin/categories', <IconTag />],
     ['settings', t('Store settings'), '/admin/settings', <IconSettings />],
     ['appearance', t('Appearance'), '/admin/appearance', <IconPalette />],
@@ -81,6 +82,7 @@ export function AdminLayout({ s, title, section, notice, error, children, action
                 {icon}
                 <span>{label}</span>
                 {key === 'enquiries' && unread > 0 && <span class="nav-count" aria-label={t('{n} new', { n: unread })}>{unread > 99 ? '99+' : unread}</span>}
+                {key === 'reviews' && (s.admin?.reviewsUnseen ?? 0) > 0 && <span class="nav-count" data-reviews-count aria-label={t('{n} new', { n: s.admin!.reviewsUnseen })}>{s.admin!.reviewsUnseen > 99 ? '99+' : s.admin!.reviewsUnseen}</span>}
                 {key === 'usage' && alert && <span class={`nav-dot is-${level(alert)}`} aria-label={t('Needs attention')}></span>}
               </a>
             ))}

@@ -9,8 +9,10 @@ import { ProductCard, ProductGrid } from './components';
 import { Layout, Monogram } from './layout';
 import type { SectionId } from '../../lib/appearance';
 import type { Child } from 'hono/jsx';
+import type { PublicReview } from '../../lib/reviews';
+import { ReviewsSection } from './reviews';
 
-export function HomePage({ s, featured, latest, categories, total, canonical }: { s: Settings; featured: ProductRow[]; latest: ProductRow[]; categories: Category[]; total: number; canonical: string }) {
+export function HomePage({ s, featured, latest, categories, total, canonical, reviews = [] }: { s: Settings; featured: ProductRow[]; latest: ProductRow[]; categories: Category[]; total: number; canonical: string; reviews?: PublicReview[] }) {
   const shelf = featured.slice(0, 3);
   const w = words(s);
   const links = contactLinks(s);
@@ -50,6 +52,7 @@ export function HomePage({ s, featured, latest, categories, total, canonical }: 
           </div>
         </section>
       ),
+    reviews: () => <ReviewsSection s={s} items={reviews} hidden={!shown('reviews')} />,
     seller: () => (
       <section class="section seller-strip" data-section="seller" hidden={!shown('seller')}>
         <Monogram s={s} size={72} />

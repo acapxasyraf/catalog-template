@@ -2,6 +2,25 @@
 
 Template releases. Stores see their version on the admin Account page.
 
+## 1.9.0
+
+- Reviews, switched on per store from the hub (off until then). The owner asks a buyer for a review
+  from an enquiry, a listing or the new Reviews page: a one-time link (60 days) to send on
+  WhatsApp. The buyer gives stars, a comment, the name to show and an optional private note for
+  the owner.
+- Reviews page: Waiting, On the site, Hidden and unused links; show, hide, reply in public, delete;
+  a count of new reviews in the menu. Settings: show reviews on the site, show reviews from links
+  straight away, show the average, and an optional open form (“Unverified”, always moderated,
+  limited per visitor and per day).
+- On the site: `/reviews`, a Reviews section on the home page (in Appearance), the average on the
+  About page, a link in the footer, and reviews under the listing they are about.
+- With Sales team on: links from a salesperson's lead credit them, shown reviews say “Served by …”,
+  and salespeople see their own reviews on their Overview.
+- Guide: Reviews article. Malay for every new text; leads are now “prospek” throughout the Malay
+  guide.
+- Hub: the status reports review counts; feature changes log each feature by name.
+- Database migration `0008` adds reviews and review links.
+
 ## 1.8.0
 
 - Sales team, switched on per store from the hub (off until then, with an optional limit on how

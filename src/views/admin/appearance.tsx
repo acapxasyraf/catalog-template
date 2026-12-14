@@ -112,7 +112,8 @@ export function AppearancePage({ s, sampleSlug, uploadsBlocked, notice, error }:
               <p class="muted small">{t('Untick to hide a section. Use the arrows to change the order.')}</p>
               <ol class="sec-list" data-sections>
                 {a.sections.map((x) => (
-                  <li data-id={x.id}>
+                  // The Reviews section is kept in the order but not offered while the hub has reviews switched off.
+                  <li data-id={x.id} hidden={x.id === 'reviews' && !s.admin?.reviewsAsk}>
                     <input type="hidden" name="sec" value={x.id} />
                     <label class="check"><input type="checkbox" name="sec_on" value={x.id} checked={x.on} /> {t(SECTIONS[x.id])}</label>
                     <span class="sec-move">

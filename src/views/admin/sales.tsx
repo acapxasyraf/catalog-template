@@ -8,6 +8,8 @@ import { availabilityLabels, words, type Availability } from '../../lib/wording'
 import { IconSearch, IconWhatsapp } from '../icons';
 import { Pagination, cardFacts } from '../site/components';
 import { AdminLayout } from './layout';
+import { AskReview, Stars } from './reviews';
+import type { PublicReview } from '../../lib/reviews';
 
 /** A salesperson's own link to a page of the store: buyers who open it reach them. */
 export const repUrl = (origin: string, m: Pick<Member, 'code'>, path = '/') =>
@@ -53,13 +55,14 @@ export function StockRow({ s, origin, m, p }: { s: Settings; origin: string; m: 
       </a>
       <span class="stock-actions">
         {p.published ? <ShareButtons s={s} url={url} text={`${p.title}${price ? ` — ${price}` : ''}`} label={p.title} /> : null}
+        <AskReview s={s} product={p.id} back="/admin/stock" />
         {m.perms.edit && <a class="btn btn-sm btn-ghost" href={`/admin/products/${p.id}`}>{t('Edit')}</a>}
       </span>
     </li>
   );
 }
 
-export function SalesHome({ s, origin, m, leads, newest }: { s: Settings; origin: string; m: Member; leads: { week: number; fresh: number } | null; newest: StockItem[] }) {
+export function SalesHome({ s, origin, m, leads, newest, reviews }: { s: Settings; origin: string; m: Member; leads: { week: number; fresh: number } | null; newest: StockItem[]; reviews?: { items: PublicReview[]; total: number; average: number | null } | null }) {
   const t = tr(s);
   const w = words(s);
   const link = repUrl(origin, m);
@@ -89,6 +92,21 @@ export function SalesHome({ s, origin, m, leads, newest }: { s: Settings; origin
           <h2>{m.perms.leads === 'all' ? t('Leads') : t('Your leads')}</h2>
           <p class="rep-stats"><strong>{leads.fresh}</strong> {t('new')} · <strong>{leads.week}</strong> {t('in the last 7 days')}</p>
           <a class="link" href="/admin/enquiries">{t('Open leads')}</a>
+        </section>
+      )}
+
+      {reviews && (
+        <section class="panel" data-my-reviews>
+          <h2>{t('Your reviews')}</h2>
+          {reviews.total ? (
+            <>
+              <p class="review-averages">{reviews.total === 1 ? t('{avg} from 1 review on the site', { avg: (reviews.average ?? 0).toFixed(1) }) : t('{avg} from {n} reviews on the site', { avg: (reviews.average ?? 0).toFixed(1), n: reviews.total })}</p>
+              {reviews.items.map((r) => (
+                <p class="my-review"><Stars n={r.rating} label={t('{n} of 5 stars', { n: r.rating })} /> <strong>{r.name}</strong>{r.body ? <> — <span class="review-body">{r.body}</span></> : null}</p>
+              ))}
+            </>
+          ) : <p class="muted small">{t('None on the site yet. After a sale, ask the buyer: they get a link to review the store, credited to you.')}</p>}
+          <AskReview s={s} />
         </section>
       )}
 

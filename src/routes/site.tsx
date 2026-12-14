@@ -1,6 +1,11 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
+import { BOT, visitorId } from '../lib/enquiries';
+import { addLinkReview, addOpenReview, openLink, publicReviews, readReviewForm, reviewsOn, reviewsPublic, type OpenLink } from '../lib/reviews';
+import { OpenReview, ReviewsPage } from '../views/site/reviews';
+import { logActivity } from '../lib/activity';
+import { ReviewLinkFormPage, ReviewThanksPage, type ReviewFor } from '../views/site/review';
 import { setCookie } from 'hono/cookie';
-import { REP_COOKIE, REP_DAYS, activeRep } from '../lib/team';
+import { REP_COOKIE, REP_DAYS, activeRep, teamOn } from '../lib/team';
 import { placeholderSvg } from '../lib/placeholder';
 import {
   categoryCounts, correctQuery, facetCounts, featuredProducts, getProductBySlug, listCategories, listProducts, newestProducts,
@@ -9,7 +14,7 @@ import {
 import type { AppEnv, ProductRow } from '../lib/types';
 import { clampInt, mediaUrl, parseMoney } from '../lib/util';
 import { words } from '../lib/wording';
-import { tr } from '../lib/i18n';
+import { href, tr, ui } from '../lib/i18n';
 import { kindOf } from '../lib/kinds';
 import { ensureListingsCurrent } from '../lib/listings';
 import { llmsTxt, merchantFeed, productMarkdown, robotsTxt } from '../lib/aiseo';
@@ -25,13 +30,14 @@ const publishedCount = (db: D1Database) => db.prepare('SELECT COUNT(*) AS n FROM
 site.get('/', async (c) => {
   const s = c.get('settings');
   const db = c.env.DB;
-  const [featured, latest, categories, total] = await Promise.all([
+  const [featured, latest, categories, total, reviews] = await Promise.all([
     featuredProducts(db, 10),
     newestProducts(db, 8, true),
     listCategories(db),
     publishedCount(db),
+    s.ui?.reviews?.count ? publicReviews(db, { team: teamOn(c.env, s), perPage: 3 }).then((r) => r.items) : Promise.resolve([]),
   ]);
-  return c.html(<HomePage s={s} featured={featured} latest={latest} categories={categories} total={total?.n ?? 0} canonical={`${new URL(c.req.url).origin}/`} />);
+  return c.html(<HomePage s={s} featured={featured} latest={latest} categories={categories} total={total?.n ?? 0} canonical={`${new URL(c.req.url).origin}/`} reviews={reviews} />);
 });
 
 site.get('/products', async (c) => {
@@ -105,15 +111,16 @@ site.get('/p/:slug', async (c) => {
   const s = c.get('settings');
   const p = await getProductBySlug(c.env.DB, c.req.param('slug'));
   if (!p) return c.html(<MessagePage s={s} code={404} title={tr(s)('This {one} is no longer listed', words(s))} text={tr(s)('It may have been sold or renamed. Have a look at what else is available.')} />, 404);
-  const [images, variants, related] = await Promise.all([
+  const [images, variants, related, reviews] = await Promise.all([
     productImages(c.env.DB, p.id),
     productVariants(c.env.DB, p.id),
     relatedProducts(c.env.DB, p, 4),
+    s.ui?.reviews?.count ? publicReviews(c.env.DB, { team: teamOn(c.env, s), productId: p.id, perPage: 10 }) : Promise.resolve(undefined),
   ]);
   const url = `${new URL(c.req.url).origin}/p/${p.slug}`;
   c.set('viewedProduct', p.id);
   const selectedId = Number(c.req.query('v')) || null;
-  return c.html(<ProductPage s={s} p={p} images={images} variants={variants} selectedId={selectedId} related={related} url={url} />);
+  return c.html(<ProductPage s={s} p={p} images={images} variants={variants} selectedId={selectedId} related={related} url={url} reviews={reviews} />);
 });
 
 site.get('/about', async (c) => {
@@ -198,6 +205,88 @@ const xml = (body: string) =>
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 // A salesperson's link (template 1.8): remembers them on this phone for 30 days, then opens the home page.
+/** Reviews (template 1.9): every shown review, newest first. There only while buyers can see reviews. */
+site.get('/reviews', async (c) => {
+  const s = c.get('settings');
+  const sum = s.ui?.reviews;
+  if (!sum || (!sum.count && !sum.open)) return c.notFound();
+  const url = new URL(c.req.url);
+  const page = Math.max(1, Math.floor(Number(c.req.query('page')) || 1));
+  const r = await publicReviews(c.env.DB, { team: teamOn(c.env, s), page });
+  return c.html(<ReviewsPage s={s} items={r.items} total={r.total} average={r.average} page={page} url={url} form={sum.open ? <OpenReview s={s} draft={{ rating: 0, body: '', name: '', note: '' }} errors={{}} /> : undefined} />);
+});
+
+/** The open form (only when the owner allows it): unverified, always waits for the owner, one per visitor a day. */
+site.post('/reviews', async (c) => {
+  const s = c.get('settings');
+  // (The reviews summary on s.ui is only worked out for page views, so check the settings here.)
+  if (!reviewsPublic(c.env, s) || !s.reviews.open) return c.notFound();
+  const db = c.env.DB;
+  const t = tr(s);
+  const ua = c.req.header('user-agent') ?? '';
+  // Only this site's own form: another website cannot post it from its visitors' browsers.
+  if (!sameSite(c.req.url, c.req.header('origin') || c.req.header('referer'))) return c.text(t('Reviews can only be written in a browser.'), 403);
+  const f = await c.req.parseBody();
+  const thanks = () => c.html(<ReviewThanksPage s={s} shown={false} open />);
+  if (BOT.test(ua) || !ua) return c.text(t('Reviews can only be written in a browser.'), 403);
+  // Bots fill in the hidden field: pretend it worked.
+  if (typeof f.website === 'string' && f.website.trim()) return thanks();
+  const { input, problems } = readReviewForm(f, t);
+  const url = new URL(c.req.url);
+  const again = async (errors: Record<string, string>, status: 400 | 429) => {
+    const r = await publicReviews(db, { team: teamOn(c.env, s), page: 1 });
+    return c.html(<ReviewsPage s={s} items={r.items} total={r.total} average={r.average} page={1} url={url} form={<OpenReview s={s} draft={input} errors={errors} />} />, status);
+  };
+  if (Object.keys(problems).length) return again(problems, 400);
+  const ip = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? 'local';
+  const visitor = await visitorId(db, new Date().toISOString().slice(0, 10), { ip, ua });
+  const res = await addOpenReview(db, input, visitor, ui(s).lang);
+  if (res === 'again') return again({ form: t('You already wrote a review today. Thank you!') }, 429);
+  if (res === 'busy') return again({ form: t('We are getting many reviews today. Please try again tomorrow.') }, 429);
+  await logActivity(db, 'visitor', 'review_received', `★${input.rating} · open form`).run();
+  return thanks();
+});
+
+/** Reviews (template 1.9): a buyer reviews the store through a one-time link. */
+const reviewLinkGone = (c: Context<AppEnv>) => {
+  const s = c.get('settings');
+  const t = tr(s);
+  return c.html(<MessagePage s={s} code={410} title={t('This review link has already been used or has expired')} text={t('Thank you! If you still want to tell us something, contact {store}.', { store: s.storeName })} />, 410);
+};
+
+site.get('/r/:token{[A-Za-z0-9_-]{20,100}}', async (c) => {
+  const s = c.get('settings');
+  if (!reviewsOn(c.env, s)) return c.notFound();
+  const link = await openLink(c.env.DB, c.req.param('token'));
+  if (!link) return reviewLinkGone(c);
+  c.header('Cache-Control', 'no-store');
+  return c.html(<ReviewLinkFormPage s={s} action={href(s, `/r/${c.req.param('token')}`)} about={aboutLink(c, link)} draft={{ rating: 0, body: '', name: '', note: '' }} errors={{}} />);
+});
+
+site.post('/r/:token{[A-Za-z0-9_-]{20,100}}', async (c) => {
+  const s = c.get('settings');
+  if (!reviewsOn(c.env, s)) return c.notFound();
+  const db = c.env.DB;
+  const link = await openLink(db, c.req.param('token'));
+  if (!link) return reviewLinkGone(c);
+  const t = tr(s);
+  const { input, problems } = readReviewForm(await c.req.parseBody(), t);
+  if (Object.keys(problems).length) {
+    return c.html(<ReviewLinkFormPage s={s} action={href(s, `/r/${c.req.param('token')}`)} about={aboutLink(c, link)} draft={input} errors={problems} />, 400);
+  }
+  const status = s.reviews.auto ? 'shown' : 'waiting';
+  const id = await addLinkReview(db, link.id, input, status, ui(s).lang);
+  if (!id) return reviewLinkGone(c);
+  await logActivity(db, 'visitor', 'review_received', `★${input.rating} · ${link.product?.title ?? 'store'}`).run();
+  return c.html(<ReviewThanksPage s={s} shown={status === 'shown' && s.reviews.show} />);
+});
+
+/** What the review page shows: the listing, and the salesperson while they are active and Sales team is on. */
+const aboutLink = (c: Context<AppEnv>, link: OpenLink): ReviewFor => ({
+  product: link.product ? { title: link.product.title, image_key: link.product.image_key } : null,
+  member: link.member && link.member.active && teamOn(c.env, c.get('settings')) ? { name: link.member.name, photo: link.member.photo } : null,
+});
+
 site.get('/s/:code{[a-z0-9-]{1,40}}', async (c) => {
   const s = c.get('settings');
   const rep = await activeRep(c.env, s, c.req.param('code'));
@@ -249,7 +338,8 @@ site.get('/sitemap.xml', async (c) => {
 site.get('/sitemap-pages.xml', async (c) => {
   const origin = new URL(c.req.url).origin;
   const cats = await listCategories(c.env.DB);
-  const urls = ['/', '/products', '/about', ...cats.filter((x) => (x.count ?? 0) > 0).map((x) => `/products?category=${encodeURIComponent(x.slug)}`)];
+  const reviews = c.get('settings').ui?.reviews;
+  const urls = ['/', '/products', '/about', ...(reviews?.count ? ['/reviews'] : []), ...cats.filter((x) => (x.count ?? 0) > 0).map((x) => `/products?category=${encodeURIComponent(x.slug)}`)];
   return xml(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${esc(origin + u)}</loc></url>`).join('\n')}\n</urlset>`);
 });
 
@@ -272,3 +362,12 @@ site.get('/:file{sitemap-products-[0-9]+\\.xml}', async (c) => {
     .join('\n');
   return xml(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${body}\n</urlset>`);
 });
+
+/** True when the Origin (or, without one, the Referer) is this site. */
+function sameSite(url: string, from: string | undefined) {
+  try {
+    return !!from && new URL(from).host === new URL(url).host;
+  } catch {
+    return false;
+  }
+}

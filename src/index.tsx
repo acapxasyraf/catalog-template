@@ -13,6 +13,7 @@ import { pruneLogs } from './lib/activity';
 import { countView, shouldCount } from './lib/visits';
 import { site } from './routes/site';
 import { MessagePage } from './views/site/about';
+import { reviewSummary, reviewsPublic } from './lib/reviews';
 
 const app = new Hono<AppEnv>();
 
@@ -60,6 +61,8 @@ app.use('*', async (c, next) => {
         return c.redirect(s.ui.base + url.pathname + url.search, 302);
       }
       s.ui.rep = await activeRep(c.env, s, getCookie(c, REP_COOKIE));
+      // Reviews (template 1.9): the footer, home and about pages show the shown count and average.
+      if (reviewsPublic(c.env, s)) s.ui.reviews = { ...(await reviewSummary(c.env.DB)), open: s.reviews.open };
     }
     await next();
     // Visit counts for store pages (see src/lib/visits.ts); after the response, so pages never wait for it.

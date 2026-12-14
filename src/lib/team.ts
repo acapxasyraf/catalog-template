@@ -6,13 +6,20 @@ import { slugify } from './util';
  * role 'sales' and a team_members row that says what each of them may see and do.
  */
 
-export type Features = { team: { on: boolean; max: number | null } };
-export const DEFAULT_FEATURES: Features = { team: { on: false, max: null } };
+/** Features the hub switches on per store: Sales team (1.8) and Reviews (1.9). */
+export type FeatureState = { on: boolean; max: number | null };
+export type Features = { team: FeatureState; reviews: FeatureState };
+export const FEATURE_KEYS = ['team', 'reviews'] as const;
+export const DEFAULT_FEATURES: Features = { team: { on: false, max: null }, reviews: { on: false, max: null } };
+
+function featureState(x: { on?: unknown; max?: unknown } | undefined, hasMax: boolean): FeatureState {
+  const max = Math.floor(Number(x?.max));
+  return { on: x?.on === true, max: hasMax && x?.max != null && x.max !== '' && max >= 1 ? Math.min(max, 999) : null };
+}
 
 export function normalizeFeatures(v: unknown): Features {
-  const team = (v as { team?: { on?: unknown; max?: unknown } } | null)?.team ?? {};
-  const max = Math.floor(Number(team.max));
-  return { team: { on: team.on === true, max: team.max != null && team.max !== '' && max >= 1 ? Math.min(max, 999) : null } };
+  const f = (v ?? {}) as { team?: { on?: unknown; max?: unknown }; reviews?: { on?: unknown } };
+  return { team: featureState(f.team, true), reviews: featureState(f.reviews, false) };
 }
 
 /** The feature works only while the hub switched it on and the store is still connected to the hub. */
@@ -121,6 +128,8 @@ export function salesAllowed(method: string, path: string, perms: Perms): boolea
   const get = method === 'GET' || method === 'HEAD';
   if (get && (p === '/admin' || p === '/admin/stock' || /^\/admin\/stock\/\d+$/.test(p) || p === '/admin/account' || p === '/admin/guide')) return true;
   if (!get && (p === '/admin/logout' || p === '/admin/account' || /^\/admin\/guide\/(progress|done|restart|exit)$/.test(p))) return true;
+  // Reviews (1.9): ask a buyer for a review (the route checks the feature and which leads they may use).
+  if (!get && p === '/admin/reviews/link') return true;
   if (perms.leads !== 'none') {
     if (get && p === '/admin/enquiries') return true;
     if (!get && /^\/admin\/enquiries\/\d+$/.test(p)) return true;

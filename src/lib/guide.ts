@@ -188,7 +188,7 @@ export const SALES_TOUR: TourStep[] = [
     title: { en: 'You’re ready', ms: 'Anda sudah sedia' },
     text: {
       en: 'Buyers who contact you are listed under Leads, where you can keep notes. Help is under Guide in the menu.',
-      ms: 'Pembeli yang menghubungi anda disenaraikan di bawah Petunjuk, di mana anda boleh menyimpan nota. Bantuan ada di bawah Panduan dalam menu.',
+      ms: 'Pembeli yang menghubungi anda disenaraikan di bawah Prospek, di mana anda boleh menyimpan nota. Bantuan ada di bawah Panduan dalam menu.',
     },
   },
 ];
@@ -201,7 +201,7 @@ export const fill = (text: string, w: Record<string, string>) => text.replace(/\
 
 export type Block = { p: L } | { steps: L[] } | { tip: L };
 /** for: who sees the article (default the owner); team: only when the sales team is on. */
-export type Article = { id: string; title: L; summary: L; body: Block[]; for?: 'owner' | 'sales'; team?: boolean };
+export type Article = { id: string; title: L; summary: L; body: Block[]; for?: 'owner' | 'sales'; team?: boolean; reviews?: boolean };
 
 export const ARTICLES: Article[] = [
   {
@@ -357,16 +357,31 @@ export const ARTICLES: Article[] = [
   {
     id: 'team', team: true,
     title: { en: 'Sales team', ms: 'Pasukan jualan' },
-    summary: { en: 'Salespeople with their own login and link, and who brought each lead.', ms: 'Jurujual dengan log masuk dan pautan sendiri, dan siapa yang membawa setiap petunjuk.' },
+    summary: { en: 'Salespeople with their own login and link, and who brought each lead.', ms: 'Jurujual dengan log masuk dan pautan sendiri, dan siapa yang membawa setiap prospek.' },
     body: [
       { p: { en: 'Add each salesperson in Sales team with their name, WhatsApp number and login email. They get a link to set their password: send it to them on WhatsApp from the same page.', ms: 'Tambah setiap jurujual dalam Pasukan jualan dengan nama, nombor WhatsApp dan e-mel log masuk mereka. Mereka mendapat pautan untuk menetapkan kata laluan: hantarkannya melalui WhatsApp dari halaman yang sama.' } },
       { steps: [
-        { en: 'Choose what each one can see and do: {many} hidden from the store, the lowest price, private notes, their own leads or everyone’s, and adding or editing {many}.', ms: 'Pilih apa yang setiap seorang boleh lihat dan buat: {many} yang disembunyikan dari kedai, harga terendah, nota peribadi, petunjuk mereka sendiri atau semua, dan menambah atau menyunting {many}.' },
+        { en: 'Choose what each one can see and do: {many} hidden from the store, the lowest price, private notes, their own leads or everyone’s, and adding or editing {many}.', ms: 'Pilih apa yang setiap seorang boleh lihat dan buat: {many} yang disembunyikan dari kedai, harga terendah, nota peribadi, prospek mereka sendiri atau semua, dan menambah atau menyunting {many}.' },
         { en: 'Each salesperson has a personal link, with a QR code on their overview. Buyers who open it reach that salesperson on WhatsApp and by phone for 30 days, and their enquiries carry the salesperson’s name.', ms: 'Setiap jurujual ada pautan peribadi, dengan kod QR di halaman ringkasan mereka. Pembeli yang membukanya akan menghubungi jurujual itu melalui WhatsApp dan telefon selama 30 hari, dan pertanyaan mereka membawa nama jurujual itu.' },
-        { en: 'See who brought what on the Overview (Leads by salesperson) and in Enquiries, which you can filter by salesperson.', ms: 'Lihat siapa membawa apa di Ringkasan (Petunjuk mengikut jurujual) dan dalam Pertanyaan, yang boleh ditapis mengikut jurujual.' },
+        { en: 'See who brought what on the Overview (Leads by salesperson) and in Enquiries, which you can filter by salesperson.', ms: 'Lihat siapa membawa apa di Ringkasan (Prospek mengikut jurujual) dan dalam Pertanyaan, yang boleh ditapis mengikut jurujual.' },
       ] },
       { p: { en: 'Lowest price and Private note on each {one} are only for you and the salespeople you allow. Buyers, search engines and AI assistants never see them. {Many} a salesperson adds stay hidden until you show them.', ms: 'Harga terendah dan Nota peribadi pada setiap {one} hanya untuk anda dan jurujual yang anda benarkan. Pembeli, enjin carian dan pembantu AI tidak pernah melihatnya. {Many} yang ditambah oleh jurujual kekal tersembunyi sehingga anda memaparkannya.' } },
-      { tip: { en: 'When someone leaves, switch them off: they are signed out at once and their link goes to your own number. Their past leads keep their name.', ms: 'Apabila seseorang berhenti, matikan mereka: mereka dilog keluar serta-merta dan pautan mereka pergi ke nombor anda sendiri. Petunjuk lama mereka kekal dengan nama mereka.' } },
+      { tip: { en: 'When someone leaves, switch them off: they are signed out at once and their link goes to your own number. Their past leads keep their name.', ms: 'Apabila seseorang berhenti, matikan mereka: mereka dilog keluar serta-merta dan pautan mereka pergi ke nombor anda sendiri. Prospek lama mereka kekal dengan nama mereka.' } },
+    ],
+  },
+  {
+    id: 'reviews', reviews: true,
+    title: { en: 'Reviews', ms: 'Ulasan' },
+    summary: { en: 'Ask buyers for a review, choose what the site shows, and read their private notes.', ms: 'Minta ulasan daripada pembeli, pilih apa yang dipaparkan di laman, dan baca nota peribadi mereka.' },
+    body: [
+      { p: { en: 'After a sale, tap Ask for a review on the enquiry, on the {one}, or on the Reviews page. You get a link that works once, for 60 days: send it to the buyer on WhatsApp. It is shown only then, so send or copy it before you leave the page.', ms: 'Selepas jualan, tekan Minta ulasan pada pertanyaan, pada {one} itu, atau di halaman Ulasan. Anda mendapat pautan yang boleh digunakan sekali, selama 60 hari: hantarkannya kepada pembeli melalui WhatsApp. Ia hanya dipaparkan ketika itu, jadi hantar atau salin sebelum meninggalkan halaman.' } },
+      { steps: [
+        { en: 'The buyer gives 1 to 5 stars, a comment and the name to show, and can add a private note that only you see.', ms: 'Pembeli memberi 1 hingga 5 bintang, ulasan dan nama untuk dipaparkan, dan boleh menambah nota peribadi yang hanya anda nampak.' },
+        { en: 'Every review comes to Reviews first, under Waiting. Show it on the site, keep it hidden, reply in public, or delete it.', ms: 'Setiap ulasan masuk ke Ulasan dahulu, di bawah Menunggu. Paparkannya di laman, simpan tersembunyi, balas secara umum, atau padamkannya.' },
+        { en: 'Shown reviews appear on the reviews page, in the Reviews section of your home page, with the average on the About page, and under the {one} they are about.', ms: 'Ulasan yang dipaparkan muncul di halaman ulasan, dalam bahagian Ulasan di halaman utama, dengan purata di halaman Tentang, dan di bawah {one} yang berkaitan.' },
+      ] },
+      { p: { en: 'Review settings, at the bottom of the page: show reviews on the site, show reviews from links straight away, show the star average, and let anyone write a review (marked “Unverified” and always waiting for you).', ms: 'Tetapan ulasan, di bawah halaman: paparkan ulasan di laman, paparkan ulasan daripada pautan serta-merta, paparkan purata bintang, dan benarkan sesiapa menulis ulasan (bertanda “Tidak disahkan” dan sentiasa menunggu anda).' } },
+      { tip: { en: 'A link made from a salesperson’s lead, or by the salesperson, credits them: you see who brought each review, and they see their own reviews that are on the site.', ms: 'Pautan yang dibuat daripada prospek jurujual, atau oleh jurujual itu, dikreditkan kepadanya: anda nampak siapa yang membawa setiap ulasan, dan mereka nampak ulasan mereka sendiri yang ada di laman.' } },
     ],
   },
   {
@@ -380,15 +395,16 @@ export const ARTICLES: Article[] = [
         { en: 'To give your link in person, open “Show QR code” on your overview and let the buyer scan it.', ms: 'Untuk memberi pautan anda secara bersemuka, buka “Tunjuk kod QR” di halaman ringkasan anda dan biar pembeli mengimbasnya.' },
         { en: 'Copy link copies your link to that {one}, for Facebook, Instagram or any message.', ms: 'Salin pautan menyalin pautan anda ke {one} itu, untuk Facebook, Instagram atau apa-apa mesej.' },
       ] },
+      { p: { en: 'If the owner uses reviews, Ask for a review on a {one} or a lead makes a one-time link for your buyer, credited to you. Your overview shows your reviews that are on the site.', ms: 'Jika pemilik menggunakan ulasan, Minta ulasan pada {one} atau prospek membuat pautan sekali guna untuk pembeli anda, dikreditkan kepada anda. Halaman ringkasan anda memaparkan ulasan anda yang ada di laman.' } },
       { tip: { en: '{Many} marked “Not on the site” are hidden from buyers. You can see them, but they cannot be shared until the owner shows them.', ms: '{Many} bertanda “Tiada di laman” disembunyikan daripada pembeli. Anda boleh melihatnya, tetapi ia tidak boleh dikongsi sehingga pemilik memaparkannya.' } },
     ],
   },
   {
     id: 'sales-leads', for: 'sales',
-    title: { en: 'Leads and your password', ms: 'Petunjuk dan kata laluan anda' },
+    title: { en: 'Leads and your password', ms: 'Prospek dan kata laluan anda' },
     summary: { en: 'Buyers who contacted you, notes, and a forgotten password.', ms: 'Pembeli yang menghubungi anda, nota, dan kata laluan yang terlupa.' },
     body: [
-      { p: { en: 'Leads lists every tap on WhatsApp, Call, SMS or Email by buyers who came through your link, or everyone’s if the owner allows it. The chat itself happens in WhatsApp or on the phone.', ms: 'Petunjuk menyenaraikan setiap tekanan pada WhatsApp, Panggil, SMS atau E-mel oleh pembeli yang datang melalui pautan anda, atau semua jika pemilik membenarkannya. Perbualan itu sendiri berlaku dalam WhatsApp atau di telefon.' } },
+      { p: { en: 'Leads lists every tap on WhatsApp, Call, SMS or Email by buyers who came through your link, or everyone’s if the owner allows it. The chat itself happens in WhatsApp or on the phone.', ms: 'Prospek menyenaraikan setiap tekanan pada WhatsApp, Panggil, SMS atau E-mel oleh pembeli yang datang melalui pautan anda, atau semua jika pemilik membenarkannya. Perbualan itu sendiri berlaku dalam WhatsApp atau di telefon.' } },
       { steps: [
         { en: 'Add a note to remember who it was and what they asked.', ms: 'Tambah nota untuk mengingati siapa mereka dan apa yang mereka tanya.' },
         { en: 'Mark handled once you have replied, so the list shows what is still new.', ms: 'Tandakan selesai setelah anda membalas, supaya senarai menunjukkan apa yang masih baharu.' },
@@ -423,12 +439,12 @@ export const ARTICLES: Article[] = [
 /** The article the Help link on each admin page opens. */
 export const HELP_FOR: Record<string, string> = {
   dashboard: 'visits', products: 'listings', enquiries: 'enquiries', categories: 'categories', settings: 'settings',
-  appearance: 'appearance', texts: 'texts', usage: 'usage', account: 'account', guide: 'start', seo: 'seo', team: 'team',
+  appearance: 'appearance', texts: 'texts', usage: 'usage', account: 'account', guide: 'start', seo: 'seo', team: 'team', reviews: 'reviews',
 };
 
 /** The Help link for a salesperson. */
 export const SALES_HELP: Record<string, string> = { dashboard: 'sales-link', stock: 'sales-link', products: 'sales-link', enquiries: 'sales-leads', account: 'sales-leads', guide: 'sales-link' };
 
 /** The articles this admin shows: a salesperson's own, or the owner's (Sales team only while it is on). */
-export const articlesFor = (s: { admin?: { sales?: unknown; team: boolean } }) =>
-  s.admin?.sales ? ARTICLES.filter((a) => a.for === 'sales') : ARTICLES.filter((a) => a.for !== 'sales' && (!a.team || s.admin?.team));
+export const articlesFor = (s: { admin?: { sales?: unknown; team: boolean; reviews: boolean } }) =>
+  s.admin?.sales ? ARTICLES.filter((a) => a.for === 'sales') : ARTICLES.filter((a) => a.for !== 'sales' && (!a.team || s.admin?.team) && (!a.reviews || s.admin?.reviews));

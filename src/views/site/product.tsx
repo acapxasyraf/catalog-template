@@ -9,6 +9,8 @@ import { availabilityLabel, words } from '../../lib/wording';
 import { IconPin, IconShare, contactIcon } from '../icons';
 import { Paragraphs, ProductCard } from './components';
 import { Layout, Monogram } from './layout';
+import type { PublicReview } from '../../lib/reviews';
+import { ListingReviews } from './reviews';
 
 const variantLabel = (v: Pick<Variant, 'option1' | 'option2'>) => [v.option1, v.option2].filter(Boolean).join(' / ');
 const unique = (xs: string[]) => [...new Set(xs.filter(Boolean))];
@@ -19,9 +21,9 @@ function targetFor(variants: Variant[], current: Variant, which: 1 | 2, value: s
   return variants.find((v) => v.option2 === value && v.option1 === current.option1) ?? variants.find((v) => v.option2 === value);
 }
 
-type Props = { s: Settings; p: ProductRow; images: ProductImage[]; variants: Variant[]; selectedId: number | null; related: ProductRow[]; url: string };
+type Props = { s: Settings; p: ProductRow; images: ProductImage[]; variants: Variant[]; selectedId: number | null; related: ProductRow[]; url: string; reviews?: { items: PublicReview[]; total: number; average: number | null } };
 
-export function ProductPage({ s, p, images, variants, selectedId, related, url }: Props) {
+export function ProductPage({ s, p, images, variants, selectedId, related, url, reviews }: Props) {
   const w = words(s);
   const t = tr(s);
   const h = (path: string) => href(s, path);
@@ -246,6 +248,8 @@ export function ProductPage({ s, p, images, variants, selectedId, related, url }
             </div>
           </section>
         )}
+
+        {reviews && <ListingReviews s={s} items={reviews.items} total={reviews.total} average={reviews.average} />}
 
         {related.length > 0 && (
           <section class="section related">

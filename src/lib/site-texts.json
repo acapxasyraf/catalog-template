@@ -32,6 +32,14 @@
   "area": "header"
  },
  {
+  "text": "Reviews ({n})",
+  "area": "header"
+ },
+ {
+  "text": "Reviews",
+  "area": "header"
+ },
+ {
   "text": "Get in touch",
   "area": "header"
  },
@@ -469,6 +477,26 @@
  },
  {
   "text": "Pages you have opened before still work. Reconnect to see the latest {many} and prices.",
+  "area": "other"
+ },
+ {
+  "text": "Reviews can only be written in a browser.",
+  "area": "other"
+ },
+ {
+  "text": "You already wrote a review today. Thank you!",
+  "area": "other"
+ },
+ {
+  "text": "We are getting many reviews today. Please try again tomorrow.",
+  "area": "other"
+ },
+ {
+  "text": "This review link has already been used or has expired",
+  "area": "other"
+ },
+ {
+  "text": "Thank you! If you still want to tell us something, contact {store}.",
   "area": "other"
  }
 ]

@@ -20,7 +20,7 @@ export const BACKGROUNDS = { light: msg('Light'), warm: msg('Warm'), dark: msg('
 export const CARDS = { grid: msg('Photo cards'), list: msg('Compact list') } as const;
 export const PHOTOS = { square: msg('Square'), portrait: msg('Tall (4:5)'), landscape: msg('Landscape (4:3)'), wide: msg('Wide (16:9)') } as const;
 export const HEROES = { photos: msg('Text with photos'), banner: msg('Large banner photo'), simple: msg('Text only') } as const;
-export const SECTIONS = { featured: msg('Featured'), latest: msg('Just added'), seller: msg('About the seller') } as const;
+export const SECTIONS = { featured: msg('Featured'), latest: msg('Just added'), seller: msg('About the seller'), reviews: msg('Reviews') } as const;
 
 export type SectionId = keyof typeof SECTIONS;
 export type Appearance = {
@@ -56,6 +56,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
     { id: 'featured', on: true },
     { id: 'latest', on: true },
     { id: 'seller', on: true },
+    { id: 'reviews', on: true },
   ],
 };
 

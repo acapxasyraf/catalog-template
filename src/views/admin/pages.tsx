@@ -13,6 +13,7 @@ import { IconDownload, IconExternal, IconPlus, IconSearch, IconTrash, IconUpload
 import { Pagination } from '../site/components';
 import { AdminLayout, MeterBar, meterLabel } from './layout';
 import { TEMPLATE_VERSION } from '../../version';
+import { AskReview } from './reviews';
 
 type DashStats = { total: number; published: number; drafts: number; out_of_stock: number; no_photo: number };
 
@@ -445,6 +446,7 @@ export function ProductForm({ s, p, images, variants, categories, enquiries, upl
                 <button class="btn btn-ghost" type="submit" title={t('Makes a hidden copy with the same details and photos')}><IconPlus size={18} /> {t('Duplicate')}</button>
               </form>
             )}
+            <AskReview s={s} product={p!.id} back={`/admin/products/${p!.id}`} />
             {p?.published ? <a class="btn btn-ghost" href={`/p/${p.slug}`} target="_blank" rel="noopener"><IconExternal size={18} /> {t('View in store')}</a> : null}
           </>
         )

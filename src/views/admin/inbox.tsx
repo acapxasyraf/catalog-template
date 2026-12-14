@@ -8,6 +8,7 @@ import { IconDownload, contactIcon } from '../icons';
 import { Pagination } from '../site/components';
 import { AdminLayout, MeterBar, formatAmount } from './layout';
 import { methodLabel } from './pages';
+import { AskReview } from './reviews';
 
 export function InboxPage({ s, url, filters, result, productTitle, notice, members = [] }: { s: Settings; url: URL; filters: InboxFilters; result: { items: InboxRow[]; total: number; page: number; pages: number }; productTitle?: string | null; notice?: string; members?: { id: number; name: string }[] }) {
   const t = tr(s);
@@ -107,6 +108,7 @@ export function InboxPage({ s, url, filters, result, productTitle, notice, membe
                       {isLang(r.lang) && <> · {LANGS[r.lang].short}</>}
                       {r.team_member_name && <> · <span class="inbox-rep" data-rep-name>{t('via {name}', { name: r.team_member_name })}</span></>}
                     </div>
+                    <AskReview s={s} enquiry={r.id} product={r.product_id} back={`${back}#e${r.id}`} />
                     <form method="post" action={`/admin/enquiries/${r.id}`} class="inbox-note">
                       <input type="hidden" name="back" value={`${back}#e${r.id}`} />
                       <input name="note" value={r.note} maxlength={500} placeholder={t('Add a note, e.g. who it was and what they asked')} aria-label={t('Note')} />

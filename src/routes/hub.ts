@@ -9,7 +9,8 @@ import { TEMPLATE_VERSION } from '../version';
 import { visitStats } from '../lib/visits';
 import { meterLabel } from '../views/admin/layout';
 import { tr } from '../lib/i18n';
-import { normalizeFeatures } from '../lib/team';
+import { FEATURE_KEYS, normalizeFeatures } from '../lib/team';
+import { reviewStats } from '../lib/reviews';
 import { saveFeatures } from '../lib/settings';
 
 /**
@@ -78,6 +79,8 @@ hub.get('/status', async (c) => {
     // Template 1.8: what the hub switched on, as this store applied it, and the size of the sales team.
     features: s.features,
     team: extra[3].results[0] as { members: number; active: number },
+    // Template 1.9: reviews received (never their text or private notes).
+    reviews: await reviewStats(db),
     admins: admins.n,
     // When the owner finished the first-login admin tour (null: not yet; every admin account must take it).
     guideDoneAt: admins.n && admins.guided === admins.n ? admins.guide : null,
@@ -102,9 +105,12 @@ hub.post('/features', async (c) => {
   const by = String(body.by ?? 'support').slice(0, 120);
   await saveFeatures(db, features);
   const logs = [];
-  if (features.team.on !== before.team.on) logs.push(logActivity(db, 'support', features.team.on ? 'feature_on' : 'feature_off', `team · ${by}`));
-  else if (features.team.max !== before.team.max) logs.push(logActivity(db, 'support', 'feature_changed', `team · ${features.team.max ?? '∞'} · ${by}`));
-  // Switched off: salespeople are signed out at once (their accounts and links are kept).
+  for (const key of FEATURE_KEYS) {
+    const [a, b] = [before[key], features[key]];
+    if (a.on !== b.on) logs.push(logActivity(db, 'support', b.on ? 'feature_on' : 'feature_off', `${key} · ${by}`));
+    else if (a.max !== b.max) logs.push(logActivity(db, 'support', 'feature_changed', `${key} · ${b.max ?? '∞'} · ${by}`));
+  }
+  // Sales team switched off: salespeople are signed out at once (their accounts and links are kept).
   if (!features.team.on) logs.push(db.prepare("DELETE FROM sessions WHERE user_id IN (SELECT id FROM admin_users WHERE role = 'sales')"));
   if (logs.length) await db.batch(logs);
   return c.json({ features });

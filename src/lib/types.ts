@@ -1,4 +1,5 @@
 import type { Features, Member } from './team';
+import type { ReviewSettings } from './reviews';
 import { msg, type Lang, type Ui } from './i18n';
 import type { UsageSnapshot } from './usage';
 import { DEFAULT_APPEARANCE, type Appearance } from './appearance';
@@ -82,10 +83,12 @@ export type Settings = {
   texts: Partial<Record<Lang, Record<string, string>>>;
   /** Features the hub switched on for this store (template 1.8). Saved separately, only by the hub. */
   features: Features;
+  /** The owner's choices for reviews (template 1.9). Saved separately, on the Reviews page. */
+  reviews: ReviewSettings;
   /** Per-request language context. Never saved. */
   ui?: Ui;
   /** Admin pages only: latest free-tier check and new-enquiry count. Never saved. */
-  admin?: { usage: UsageSnapshot | null; unread: number; support: string; hub: boolean; tour: { index: number; mandatory: boolean } | null; team: boolean; sales?: Member };
+  admin?: { usage: UsageSnapshot | null; unread: number; support: string; hub: boolean; tour: { index: number; mandatory: boolean } | null; team: boolean; sales?: Member; reviews: boolean; reviewsUnseen: number; reviewsAsk: boolean };
 };
 
 export const DAYS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'] as const;
@@ -165,7 +168,8 @@ export const DEFAULT_SETTINGS: Settings = {
   watermark: { enabled: false, mode: 'text', position: 'br', text: '' },
   usageGuard: true,
   supportAccess: true,
-  features: { team: { on: false, max: null } },
+  features: { team: { on: false, max: null }, reviews: { on: false, max: null } },
+  reviews: { show: true, auto: false, average: true, open: false },
   appearance: DEFAULT_APPEARANCE,
   defaultKind: 'general',
   seo: DEFAULT_SEO,

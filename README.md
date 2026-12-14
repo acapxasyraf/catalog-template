@@ -50,6 +50,7 @@ There is no separate frontend build. `wrangler deploy` ships everything.
 - Admin tour and guide: a step-by-step tour on the owner's first login (required once), and a searchable guide in English and Malay with a Help button on every page. See *Admin tour and guide* below
 - Forgotten password: “Forgot password?” sends a request to the hub; see *Hub* below
 - Sales team (switched on per store from the hub): salespeople with their own login that shows only what the owner allows, a personal link that sends buyers to their WhatsApp, and leads counted per salesperson. See *Sales team* below
+- Reviews (switched on per store from the hub): one-time review links for buyers, every review read by the owner first, public replies, and the owner's choice of what the site shows. See *Reviews* below
 
 ## Run locally
 
@@ -322,6 +323,38 @@ salesperson on the Overview and in Enquiries (filter and CSV column).
 
 **Owner-only listing fields:** each listing has a lowest price and a private note (CSV columns
 `lowest_price` and `private_note`). Buyers never see them.
+
+## Reviews
+
+Switched on for a store from the hub (**Features → Reviews**); off everywhere until then, and off
+again if the store loses its `HUB_SECRET`. Switching it off hides everything and deletes nothing.
+When it is on, the owner gets **Reviews** in the admin menu, with a count of new reviews.
+
+**Asking for a review.** **Ask for a review** is on each enquiry, each listing's edit page, and the
+Reviews page (about a listing or the store in general). It makes a link (`/r/<token>`) that works
+once, for 60 days, and is shown only then: send it on WhatsApp with the button or copy it. Only a
+hash of the token is stored. A link made from a salesperson's lead, or by the salesperson (from
+Stock or Leads), credits that salesperson.
+
+**The buyer** opens the link and gives 1 to 5 stars, an optional comment (up to 1,000
+characters), the name to show (up to 60) and an optional private note that only the owner sees.
+
+**Owner, on the Reviews page:** tabs Waiting, On the site, Hidden and Links not used yet; show,
+hide, reply in public, or delete; averages of all reviews and of the ones on the site. Settings:
+- Show reviews on the site (on by default). Off: no reviews anywhere on the site.
+- Show reviews from links straight away (off by default: every review waits for the owner).
+- Show the star average and how many reviews (on by default).
+- Let anyone write a review on `/reviews` (off by default). These are marked “Unverified”, always
+  wait for the owner, and are limited to one per visitor a day and 20 per store a day; bots are
+  refused.
+
+**On the site** (shown reviews only): `/reviews`, a Reviews section on the home page (move or hide
+it in Appearance), the average on the About page, a
+link with the count in the footer, and a listing's reviews under it. A review shows “Served by …” while its salesperson is active and Sales team is on. Private notes
+never leave the admin. There is no review structured data for search engines (Google does not show
+stars for reviews a business collects about itself).
+
+**Salespeople** see their own reviews that are on the site, and their average, on their Overview.
 
 ## CSV format
 

@@ -36,6 +36,8 @@ export type Ui = {
   site?: boolean;
   /** The salesperson whose link brought this visitor (template 1.8): contact buttons reach them. */
   rep?: { id: number; name: string; code: string; whatsapp: string; phone: string; photo: string } | null;
+  /** Reviews (template 1.9), only while buyers can see them: shown count, average, and whether the open form is on. */
+  reviews?: { count: number; average: number | null; open: boolean } | null;
 };
 
 /** Anything that carries the page language: the settings object, usually. */

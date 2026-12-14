@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { isLang, splitLangPrefix, tr } from './lib/i18n';
 import { refreshUsage } from './lib/usage';
 import { getSettings } from './lib/settings';
+import { ensureListingsCurrent } from './lib/listings';
 import type { AppEnv } from './lib/types';
 import { admin } from './routes/admin';
 import { api } from './routes/api';
@@ -98,6 +99,7 @@ export default {
   scheduled: (_event: ScheduledController, env: AppEnv['Bindings'], ctx: ExecutionContext) => {
     ctx.waitUntil(refreshUsage(env));
     ctx.waitUntil(pruneLogs(env.DB).catch((e) => console.error('clean-up failed', e)));
+    ctx.waitUntil(getSettings(env.DB).then((s) => ensureListingsCurrent(env.DB, s)).catch((e) => console.error('listing update failed', e)));
   },
 };
 

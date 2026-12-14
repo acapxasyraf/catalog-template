@@ -7,7 +7,7 @@ import { words } from '../../lib/wording';
 import { FONTS, appearanceAttrs } from '../../lib/appearance';
 import { IconDownload, IconGrid, IconHome, IconSearch, IconStore, contactIcon } from '../icons';
 
-export const ASSET_VERSION = '14';
+export const ASSET_VERSION = '15';
 
 export function Monogram({ s, size = 40 }: { s: Settings; size?: number }) {
   if (s.logoKey) return <img class="brand-logo" src={mediaUrl(s.logoKey)} alt="" width={size} height={size} />;
@@ -80,7 +80,10 @@ export function Layout({ s, title, description, image, nav = '', children, q = '
           <meta property="og:description" content={desc} />
           <meta property="og:type" content={ogType} />
           {canon && <meta property="og:url" content={canon} />}
-          <meta property="og:locale" content={u.lang === 'ms' ? 'ms_MY' : 'en_MY'} />
+          <meta property="og:locale" content={`${u.lang}_${/^[A-Z]{2}$/.test(s.seo.country) ? s.seo.country : 'MY'}`} />
+          {u.other && <meta property="og:locale:alternate" content={`${u.other}_${/^[A-Z]{2}$/.test(s.seo.country) ? s.seo.country : 'MY'}`} />}
+          {s.seo.google && <meta name="google-site-verification" content={s.seo.google} />}
+          {s.seo.bing && <meta name="msvalidate.01" content={s.seo.bing} />}
           {image && <meta property="og:image" content={image} />}
           {image && <meta property="og:image:alt" content={title ?? s.storeName} />}
           <meta name="twitter:card" content={image && !image.endsWith('/icon-512.png') ? 'summary_large_image' : 'summary'} />

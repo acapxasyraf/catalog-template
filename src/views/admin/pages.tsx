@@ -7,6 +7,8 @@ import type { Category, ProductImage, ProductRow, Settings, Variant } from '../.
 import { level, worst } from '../../lib/usage';
 import { currencySymbol, formatPriceRange, mediaUrl, parseSpecs } from '../../lib/util';
 import { AVAILABILITY_KEYS, WORDING_PRESETS, availabilityLabel, availabilityLabels, matchingPreset, words, type Availability } from '../../lib/wording';
+import { KINDS, kindForWording, kindOf, parseAttrs, splitSpecs, unitOf, type Kind } from '../../lib/kinds';
+import { faqText, parseFaqs } from '../../lib/save';
 import { IconDownload, IconExternal, IconPlus, IconSearch, IconTrash, IconUpload, contactIcon } from '../icons';
 import { Pagination } from '../site/components';
 import { AdminLayout, MeterBar, meterLabel } from './layout';
@@ -394,8 +396,14 @@ export function ProductForm({ s, p, images, variants, categories, enquiries, upl
   const isNew = !p?.id;
   const w = words(s);
   const labels = availabilityLabels(s);
-  const specs = parseSpecs(p?.specs ?? '[]');
-  const specText = specs.map(([k, v]) => `${k}: ${v}`).join('\n');
+  const lang = ui(s).lang;
+  const kind = kindOf({ kind: p?.kind, category_kind: categories.find((c) => c.id === p?.category_id)?.kind }, s.defaultKind);
+  // Specification lines that match the type's fields fill those fields ("Year: 2021" → Year).
+  const split = splitSpecs(kind, parseAttrs(p?.attrs), parseSpecs(p?.specs ?? '[]'));
+  const specText = split.specs.map(([k, v]) => `${k}: ${v}`).join('\n');
+  const faqs = parseFaqs(p?.faqs);
+  const kindNames = Object.fromEntries(KINDS.map((k) => [k.id, k.name[lang]]));
+  const readiness = searchReadiness(t, p, images, kind, split.attrs, faqs);
   const money = (c: number | null | undefined) => (c === null || c === undefined ? '' : (c / 100).toFixed(2));
   const hasOptions = !!p?.option1_name || variants.length > 0;
   return (
@@ -434,10 +442,64 @@ export function ProductForm({ s, p, images, variants, categories, enquiries, upl
               <textarea name="description" rows={8}>{p?.description ?? ''}</textarea>
               <small class="muted">{t('Leave an empty line between paragraphs.')}</small>
             </label>
+          </section>
+
+          <section class="panel" data-tour="details">
+            <div class="panel-head">
+              <h2>{t('Details')}</h2>
+              <label class="field field-inline">
+                <span>{t('Type')}</span>
+                <select name="kind" data-kind-select data-default={s.defaultKind} data-names={JSON.stringify({ ...kindNames, same: t('Same as its category ({type})') })}>
+                  <option value="">{t('Same as its category ({type})', { type: kindNames[kindOf({ category_kind: categories.find((c) => c.id === p?.category_id)?.kind }, s.defaultKind).id] })}</option>
+                  {KINDS.map((k) => <option value={k.id} selected={p?.kind === k.id}>{k.name[lang]}</option>)}
+                </select>
+              </label>
+            </div>
+            <p class="muted small">{t('Filled-in details show as key facts on the {one}, become filters, and tell search engines and AI assistants exactly what you sell.', w)}</p>
+            {KINDS.map((k) => {
+              const values = k.id === kind.id ? split.attrs : parseAttrs(p?.attrs);
+              const on = k.id === kind.id;
+              return (
+                <div class="kind-fields" data-kind-fields={k.id} hidden={!on}>
+                  {k.fields.map((f) => {
+                    const unit = unitOf(f, s.seo);
+                    return (
+                      <label class="field">
+                        <span>{f.label[lang]}{unit ? ` (${unit === 'sqft' ? 'sq ft' : unit === 'm2' ? 'm²' : unit})` : ''}</span>
+                        <input
+                          name={`attr_${k.id}_${f.key}`}
+                          value={values[f.key] ?? ''}
+                          maxlength={300}
+                          disabled={!on}
+                          data-attr={f.key}
+                          list={f.options ? `dl-${k.id}-${f.key}` : undefined}
+                          inputmode={f.type === 'number' || f.type === 'year' ? 'numeric' : undefined}
+                          placeholder={f.hint?.[lang] ?? (f.options ? f.options.slice(0, 3).map((x) => x[lang]).join(', ') : f.type === 'year' ? '2021' : '')}
+                        />
+                        {f.options && (
+                          <datalist id={`dl-${k.id}-${f.key}`}>
+                            {f.options.map((x) => <option value={x[lang]} />)}
+                          </datalist>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              );
+            })}
             <label class="field">
-              <span>{t('Specifications')}</span>
+              <span>{t('Other specifications')}</span>
               <textarea name="specs" rows={4} placeholder={t('Material: Stoneware\nSize: 18 cm tall')}>{specText}</textarea>
-              <small class="muted">{t('One per line, written as “Label: value”.')}</small>
+              <small class="muted">{t('Anything else, one per line, written as “Label: value”.')}</small>
+            </label>
+          </section>
+
+          <section class="panel">
+            <h2>{t('Questions buyers ask')}</h2>
+            <label class="field">
+              <span class="sr-only">{t('Questions and answers')}</span>
+              <textarea name="faqs" rows={6} placeholder={t('Is the price negotiable?\nA little, for cash buyers.\n\nCan I view it this weekend?\nYes, message us to book a time.')}>{faqText(faqs)}</textarea>
+              <small class="muted">{t('Write each question on one line and its answer below it. Leave an empty line between questions. They show on the {one} and help Google and AI assistants answer people’s questions with your store.', w)}</small>
             </label>
           </section>
 
@@ -529,6 +591,16 @@ export function ProductForm({ s, p, images, variants, categories, enquiries, upl
               )}
             </section>
           )}
+          <section class="panel readiness">
+            <div class="panel-head">
+              <h2>{t('Search readiness')}</h2>
+              <span class={`readiness-score${readiness.done === readiness.items.length ? ' is-done' : ''}`}>{t('{done} of {total}', { done: readiness.done, total: readiness.items.length })}</span>
+            </div>
+            <ul class="readiness-list">
+              {readiness.items.map((r) => <li class={r.ok ? 'is-ok' : ''}><span aria-hidden="true">{r.ok ? '✓' : '○'}</span> {r.label}<span class="sr-only">{r.ok ? ` (${t('done')})` : ` (${t('to do')})`}</span></li>)}
+            </ul>
+            <p class="muted small">{t('Updated when you save.')}</p>
+          </section>
           <section class="panel">
             <h2>{t('Visibility')}</h2>
             <label class="switch"><input type="checkbox" name="published" value="1" checked={isNew || !!p?.published} /> <span>{t('Show in store')}</span></label>
@@ -567,7 +639,7 @@ export function ProductForm({ s, p, images, variants, categories, enquiries, upl
               <select name="category_id">
                 <option value="">{t('No category')}</option>
                 {categories.map((c) => (
-                  <option value={c.id} selected={c.id === p?.category_id}>{c.name}</option>
+                  <option value={c.id} selected={c.id === p?.category_id} data-kind={c.kind}>{c.name}</option>
                 ))}
               </select>
             </label>
@@ -596,9 +668,34 @@ export function ProductForm({ s, p, images, variants, categories, enquiries, upl
   );
 }
 
+/** What a listing still needs to show well in Google and AI answers. */
+function searchReadiness(t: T, p: Partial<ProductRow> | null, images: ProductImage[], kind: Kind, attrs: Record<string, string>, faqs: [string, string][]) {
+  const keyFields = kind.fields.filter((f) => f.fact);
+  const filled = keyFields.filter((f) => attrs[f.key]).length;
+  const photos = images.filter((i) => !i.key.startsWith('ph:')).length;
+  const items = [
+    { ok: (p?.summary ?? '').length >= 40, label: t('A summary of a sentence or two (Google shows it under the name)') },
+    { ok: (p?.description ?? '').length >= 200, label: t('A description of a few paragraphs') },
+    { ok: photos >= 3, label: t('At least 3 photos ({n} now)', { n: photos }) },
+    { ok: !keyFields.length || filled === keyFields.length, label: t('Key details filled in ({n} of {total})', { n: filled, total: keyFields.length }) },
+    { ok: p?.price_cents != null || (p?.price_min_cents ?? null) != null, label: t('A price') },
+    { ok: faqs.length >= 2, label: t('At least 2 questions and answers') },
+    { ok: !!p?.category_id, label: t('A category') },
+  ];
+  return { items, done: items.filter((i) => i.ok).length };
+}
+
 export function CategoriesPage({ s, categories, notice, error }: { s: Settings; categories: Category[]; notice?: string; error?: string }) {
   const t = tr(s);
   const w = words(s);
+  const lang = ui(s).lang;
+  const usual = KINDS.find((k) => k.id === s.defaultKind)?.name[lang] ?? '';
+  const kindSelect = (value: string) => (
+    <select name="kind" aria-label={t('Type of listing')} class="cat-kind">
+      <option value="">{t('Usual type ({type})', { type: usual })}</option>
+      {KINDS.map((k) => <option value={k.id} selected={value === k.id}>{k.name[lang]}</option>)}
+    </select>
+  );
   return (
     <AdminLayout s={s} title={t('Categories')} section="categories" notice={notice} error={error}>
       <section class="panel">
@@ -608,6 +705,7 @@ export function CategoriesPage({ s, categories, notice, error }: { s: Settings; 
             <span class="sr-only">{t('Category name')}</span>
             <input name="name" required maxlength={60} placeholder={t('Category name, e.g. Lighting')} />
           </label>
+          {kindSelect('')}
           <button class="btn btn-brand" type="submit"><IconPlus size={18} /> {t('Add category')}</button>
         </form>
       </section>
@@ -617,19 +715,30 @@ export function CategoriesPage({ s, categories, notice, error }: { s: Settings; 
         <ul class="cat-list">
           {categories.map((c) => (
             <li>
-              <form method="post" action={`/admin/categories/${c.id}`} class="cat-row">
-                <input name="name" value={c.name} required maxlength={60} aria-label={t('Category name')} />
-                <input name="sort" type="number" value={c.sort} aria-label={t('Display order')} class="cat-sort" title={t('Display order')} />
-                <span class="muted cat-count">{w.count(c.count ?? 0)}</span>
-                <button class="btn btn-ghost" type="submit">{t('Save')}</button>
-                <button class="btn btn-ghost btn-icon danger" type="submit" formaction={`/admin/categories/${c.id}/delete`} aria-label={t('Delete {name}', { name: c.name })} data-confirm-click={t('Delete this category? Its {many} stay, without a category.', w)}>
-                  <IconTrash size={18} />
-                </button>
+              <form method="post" action={`/admin/categories/${c.id}`} class="cat-form">
+                <div class="cat-row">
+                  <input name="name" value={c.name} required maxlength={60} aria-label={t('Category name')} />
+                  {kindSelect(c.kind)}
+                  <input name="sort" type="number" value={c.sort} aria-label={t('Display order')} class="cat-sort" title={t('Display order')} />
+                  <span class="muted cat-count">{w.count(c.count ?? 0)}</span>
+                  <button class="btn btn-ghost" type="submit">{t('Save')}</button>
+                  <button class="btn btn-ghost btn-icon danger" type="submit" formaction={`/admin/categories/${c.id}/delete`} aria-label={t('Delete {name}', { name: c.name })} data-confirm-click={t('Delete this category? Its {many} stay, without a category.', w)}>
+                    <IconTrash size={18} />
+                  </button>
+                </div>
+                <details class="cat-more" open={!!c.description || undefined}>
+                  <summary>{c.description ? t('Introduction') : t('Add an introduction')}</summary>
+                  <label class="field">
+                    <span class="sr-only">{t('Introduction')}</span>
+                    <textarea name="description" rows={3} maxlength={1000} placeholder={t('A few sentences about this category: what you have, brands, price range, who it suits.')}>{c.description}</textarea>
+                    <small class="muted">{t('Shown at the top of the category page and used by search engines.')}</small>
+                  </label>
+                </details>
               </form>
             </li>
           ))}
         </ul>
-        <p class="muted small">{t('Lower order numbers appear first.')}</p>
+        <p class="muted small">{t('Lower order numbers appear first. A category’s type decides the detail fields of its {many}; “Usual type” follows Store settings → What you sell.', w)}</p>
       </section>
     </AdminLayout>
   );
@@ -645,7 +754,8 @@ export function SettingsPage({ s, notice, error }: { s: Settings; notice?: strin
   const lEn = availabilityLabels(en), lMs = availabilityLabels(ms);
   const preset = matchingPreset(s);
   const adminMs = ui(s).lang === 'ms';
-  const presetData = Object.fromEntries(WORDING_PRESETS.map((p) => [p.id, { en: p.wording, ms: p.ms }]));
+  const presetData = Object.fromEntries(WORDING_PRESETS.map((p) => [p.id, { en: p.wording, ms: p.ms, kind: kindForWording(p.wording.itemSingular) }]));
+  const lang = ui(s).lang;
   const stateHelp: Record<Availability, string> = {
     in_stock: t('Available now'),
     low_stock: t('Almost gone'),
@@ -762,6 +872,13 @@ export function SettingsPage({ s, notice, error }: { s: Settings; notice?: strin
             ))}
           </div>
           <p class="muted small">{t('Availability labels are shown on each {one} and in the filters.', w)}</p>
+          <label class="field">
+            <span>{t('Usual type of listing')}</span>
+            <select name="defaultKind" data-default-kind>
+              {KINDS.map((k) => <option value={k.id} selected={s.defaultKind === k.id}>{k.name[lang]}</option>)}
+            </select>
+            <small class="muted">{t('Decides the detail fields in the form (make, year and mileage for cars; RAM and storage for laptops) and how search engines read your {many}. A category can have its own type, for stores that sell several kinds of things.', w)}</small>
+          </label>
         </section>
 
         <section class="panel" id="details">
@@ -884,6 +1001,7 @@ const ACTIVITY: Record<string, string> = {
   import: msg('Imported a spreadsheet'),
   categories: msg('Changed categories'),
   settings: msg('Changed store settings'),
+  seo: msg('Changed search and AI settings'),
   appearance: msg('Changed the appearance'),
   texts: msg('Changed texts'),
   usage_guard_on: msg('Upload guard turned on'),

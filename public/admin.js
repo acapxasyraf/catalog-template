@@ -186,6 +186,8 @@
     presetSelect.addEventListener('change', () => {
       const w = presets[presetSelect.value];
       if (w) fields.forEach((f) => { f.value = read(w, f.dataset.wording); });
+      const kind = $('[data-default-kind]');
+      if (w && kind && w.kind) kind.value = w.kind;
     });
     fields.forEach((f) => f.addEventListener('input', () => {
       const w = presets[presetSelect.value];
@@ -453,6 +455,35 @@
   // ----- Success messages fade after a while -----
   $$('[data-autohide]').forEach((el) => setTimeout(() => { el.style.transition = 'opacity .4s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 450); }, 5000));
 
+  // ----- Listing type: show the detail fields of the chosen type (or the category's) -----
+  const kindSelect = $('[data-kind-select]');
+  if (kindSelect) {
+    const catSelect = $('select[name="category_id"]');
+    const groups = $$('[data-kind-fields]');
+    const names = JSON.parse(kindSelect.dataset.names);
+    const current = () => groups.find((g) => !g.hidden);
+    const update = () => {
+      const catKind = catSelect?.selectedOptions[0]?.dataset.kind || '';
+      const kind = kindSelect.value || catKind || kindSelect.dataset.default;
+      const before = current();
+      const next = groups.find((g) => g.dataset.kindFields === kind) || groups[0];
+      if (before && before !== next) {
+        // Values with the same meaning (brand, model, colour…) move to the new type's fields.
+        $$('input[data-attr]', before).forEach((i) => {
+          const twin = $(`input[data-attr="${i.dataset.attr}"]`, next);
+          if (twin && !twin.value && i.value) twin.value = i.value;
+        });
+      }
+      groups.forEach((g) => {
+        g.hidden = g !== next;
+        $$('input', g).forEach((i) => { i.disabled = g !== next; });
+      });
+      kindSelect.options[0].textContent = names.same.replace('{type}', names[catKind || kindSelect.dataset.default] || '');
+    };
+    kindSelect.addEventListener('change', update);
+    catSelect?.addEventListener('change', update);
+  }
+
   // ----- Guide: filter the articles as you type -----
   const guideSearch = $('[data-guide-search]');
   if (guideSearch) {
@@ -469,6 +500,31 @@
       }
       $('[data-guide-none]').hidden = shown > 0;
     });
+  }
+
+  // ----- Search & AI: opening hours rows, and Cloudflare's own robots.txt rules -----
+  const hoursRows = $$('[data-hours-row]');
+  const syncHours = (row) => {
+    const open = $('[data-hours-state]', row).value === 'open';
+    $$('input[type=time]', row).forEach((i) => { i.disabled = !open; });
+  };
+  hoursRows.forEach((row) => $('[data-hours-state]', row).addEventListener('change', () => syncHours(row)));
+  $('[data-hours-copy]')?.addEventListener('click', () => {
+    const [mon, ...rest] = hoursRows;
+    const state = $('[data-hours-state]', mon).value;
+    const times = $$('input[type=time]', mon).map((i) => i.value);
+    rest.slice(0, 4).forEach((row) => {
+      $('[data-hours-state]', row).value = state;
+      $$('input[type=time]', row).forEach((i, n) => { i.value = times[n]; });
+      syncHours(row);
+    });
+  });
+  const cfNote = $('[data-cf-robots]');
+  if (cfNote) {
+    // The zone setting prepends its own lines to the Worker's robots.txt.
+    fetch('/robots.txt', { cache: 'no-store' }).then((r) => r.text()).then((txt) => {
+      cfNote.hidden = !/Cloudflare Managed|BEGIN Cloudflare/i.test(txt);
+    }).catch(() => {});
   }
 
   // Remove ?n= from the address bar so a refresh doesn't repeat the message.

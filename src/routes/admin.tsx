@@ -6,15 +6,19 @@ import { notifyHub, storeOrigin } from './hub';
 import { ForgotPage, ResetPage } from '../views/admin/access';
 import { COLUMNS, exportRow, parseCsv, planImport, toCsv, type PlannedRow } from '../lib/csv';
 import { enquiryStats, exportInbox, listInbox, markAllDone, productEnquiryStats, unreadCount, updateEnquiry, type InboxFilters } from '../lib/enquiries';
-import { defaultText, isLang, tr } from '../lib/i18n';
+import { defaultText, isLang, tr, ui } from '../lib/i18n';
 import { isStale, refreshUsage, uploadsBlocked, type UsageSnapshot } from '../lib/usage';
+import { ensureListingsCurrent, refreshListings } from '../lib/listings';
 import { deleteImage, deleteUnusedImages, fetchImage, putImage, UserError } from '../lib/media';
 import {
   getProductById, listCategories, listProducts, matchingIds, productImages, productVariants,
 } from '../lib/products';
-import { parseSpecLines, upsertProduct, type ProductInput, type VariantInput } from '../lib/save';
-import { saveSettings } from '../lib/settings';
-import type { AdminUser, AppEnv, Category, Env, ProductImage, ProductRow, Settings, Variant } from '../lib/types';
+import { parseFaqs, parseFaqText, parseSpecLines, upsertProduct, type ProductInput, type VariantInput } from '../lib/save';
+import { getSettings, normalizeSeo, saveSettings } from '../lib/settings';
+import { newIndexNowKey, pingIndexNow } from '../lib/aiseo';
+import type { AdminUser, AppEnv, Category, Env, ProductImage, ProductRow, Seo, Settings, Variant } from '../lib/types';
+import { DAYS } from '../lib/types';
+import { BUSINESS_TYPES, SeoPage, type SeoStats } from '../views/admin/seo';
 import type { T } from '../lib/i18n';
 import { AVAILABILITY, clampInt, isHexColor, parseMoney, parseSpecs, slugify } from '../lib/util';
 import { AVAILABILITY_KEYS, DEFAULT_WORDING, DEFAULT_WORDING_MS, WORDING_PRESETS, matchingPreset, words } from '../lib/wording';
@@ -26,6 +30,7 @@ import { AppearancePage } from '../views/admin/appearance';
 import { STORE_TEXTS, TextsPage, placeholders, storeLangs, type TextFilters } from '../views/admin/texts';
 import { normalizeAppearance } from '../lib/appearance';
 import { tourSteps } from '../lib/guide';
+import { isKind, kindOf, parseAttrs } from '../lib/kinds';
 import { GuidePage } from '../views/admin/guide';
 
 export const admin = new Hono<AppEnv>();
@@ -45,6 +50,7 @@ function notice(c: C) {
   const count = Number(c.req.query('count')) || 0;
   switch (n) {
     case 'saved': return t('Changes saved.');
+    case 'seo': return t('Search and AI settings saved.');
     case 'settings': return t('Settings saved. Your store now uses them.');
     case 'password': return t('Password changed.');
     case 'cat_added': return t('Category added.');
@@ -221,7 +227,7 @@ admin.use('*', requireAdmin);
 const LOGGED: Record<string, string> = {
   created: 'listing_created', saved: 'listing_updated', deleted: 'listing_deleted', duplicated: 'listing_duplicated',
   bulk: 'bulk', bulk_deleted: 'bulk', cat_added: 'categories', cat_saved: 'categories', cat_deleted: 'categories',
-  settings: 'settings', look: 'appearance', texts: 'texts', password: 'password_changed', guard: 'usage_guard',
+  settings: 'settings', seo: 'seo', look: 'appearance', texts: 'texts', password: 'password_changed', guard: 'usage_guard',
   support_on: 'support_access', support_off: 'support_access',
 };
 admin.use('*', async (c, next) => {
@@ -274,6 +280,8 @@ admin.use('*', async (c, next) => {
   const user = c.get('user');
   const hub = !!(c.env.HUB_URL && c.env.HUB_SECRET);
   c.get('settings').admin = { usage, unread: (unread.results[0] as { n: number }).n, support: user.support, hub, tour: tourState(user, hub) };
+  // Listings written before this template version are brought in line with their types once.
+  await ensureListingsCurrent(db, c.get('settings'));
   // The daily cron keeps this fresh; this covers stores deployed without it.
   if (isStale(usage)) c.executionCtx.waitUntil(refreshUsage(c.env).catch((e) => console.error('usage check failed', e)));
   await next();
@@ -407,6 +415,7 @@ admin.post('/products/bulk', async (c) => {
 
   const chunks: number[][] = [];
   for (let i = 0; i < ids.length; i += 90) chunks.push(ids.slice(i, i + 90));
+  if (action !== 'feature' && action !== 'unfeature') announce(c, await slugsOf(db, ids.slice(0, 1000)));
   const marks = (n: number) => Array(n).fill('?').join(',');
 
   if (action === 'delete') {
@@ -434,6 +443,7 @@ admin.post('/products/bulk', async (c) => {
       if (action === 'availability') stmts.push(db.prepare(`UPDATE product_variants SET availability = ? WHERE product_id IN (${marks(ch.length)})`).bind(value, ...ch));
     }
     await db.batch(stmts);
+    if (action === 'category') await refreshListings(db, c.get('settings'), { ids });
     back.set('n', 'bulk');
   }
   back.set('count', String(ids.length));
@@ -450,13 +460,14 @@ admin.get('/products/export.csv', async (c) => {
   const db = c.env.DB;
   const origin = new URL(c.req.url).origin;
   const [products, images, variants] = await db.batch([
-    db.prepare('SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id = p.category_id ORDER BY p.id'),
+    db.prepare('SELECT p.*, c.name AS category_name, c.kind AS category_kind FROM products p LEFT JOIN categories c ON c.id = p.category_id ORDER BY p.id'),
     db.prepare('SELECT * FROM product_images ORDER BY product_id, sort, id'),
     db.prepare('SELECT * FROM product_variants ORDER BY product_id, sort, id'),
   ]);
   const imgs = groupBy(images.results as ProductImage[]);
   const vars = groupBy(variants.results as Variant[]);
-  const rows = (products.results as ProductRow[]).map((p) => exportRow(origin, p, imgs.get(p.id) ?? [], vars.get(p.id) ?? []));
+  const s = c.get('settings');
+  const rows = (products.results as ProductRow[]).map((p) => exportRow(origin, p, imgs.get(p.id) ?? [], vars.get(p.id) ?? [], kindOf(p, s.defaultKind)));
   const date = new Date().toISOString().slice(0, 10);
   return c.body(toCsv([[...COLUMNS], ...rows]), 200, {
     'Content-Type': 'text/csv; charset=utf-8',
@@ -495,14 +506,14 @@ async function lookupExisting(db: D1Database, rows: string[][], header: string[]
   return { byId: new Map(found.map((p) => [String(p.id), p])), bySlug: new Map(found.map((p) => [p.slug.toLowerCase(), p])) };
 }
 
-async function planFor(db: D1Database, t: T, csv: string, from = 0, to = Infinity) {
+async function planFor(db: D1Database, t: T, csv: string, from = 0, to = Infinity, defaultKind = 'general') {
   const rows = parseCsv(csv);
   if (rows.length - 1 > MAX_IMPORT_ROWS) return { fatal: t('The file has {n} rows. Import at most {max} at a time; split larger sheets into several files.', { n: rows.length - 1, max: MAX_IMPORT_ROWS }), plan: [] as PlannedRow[], total: 0 };
   const header = (rows[0] ?? []).map((h) => h.trim().toLowerCase().replace(/\s+/g, '_'));
   const body = rows.slice(1);
   const slice = body.slice(from, to);
   const [existing, categories] = await Promise.all([lookupExisting(db, slice, header), listCategories(db, false)]);
-  const res = planImport([rows[0] ?? [], ...slice], existing.byId, existing.bySlug, categories, t);
+  const res = planImport([rows[0] ?? [], ...slice], existing.byId, existing.bySlug, categories, t, defaultKind);
   res.plan.forEach((p) => (p.line += from));
   return { fatal: res.fatal, plan: res.plan, total: body.length };
 }
@@ -517,7 +528,7 @@ admin.post('/import', async (c) => {
   if (!(file instanceof File) || file.size === 0) return c.html(<ImportPage s={s} error={t('Choose a CSV file to import.')} />, 400);
   if (file.size > 5 * 1024 * 1024) return c.html(<ImportPage s={s} error={t('The file is larger than 5 MB. Split it into smaller files.')} />, 400);
   const text = await file.text();
-  const { fatal, plan, total } = await planFor(c.env.DB, t, text);
+  const { fatal, plan, total } = await planFor(c.env.DB, t, text, 0, Infinity, c.get('settings').defaultKind);
   if (fatal) return c.html(<ImportPage s={s} error={fatal} />, 400);
   const token = crypto.randomUUID();
   await c.env.MEDIA.put(`imports/${token}.csv`, text, { httpMetadata: { contentType: 'text/csv' } });
@@ -589,9 +600,10 @@ admin.post('/import/apply', async (c) => {
   const offset = Math.max(0, Number(body.offset) || 0);
   const budget = { left: STEP_BUDGET - 4 };
   // Plan a generous slice; stop early when the call budget runs low.
-  const { plan, total } = await planFor(db, t, csv, offset, offset + 25);
+  const { plan, total } = await planFor(db, t, csv, offset, offset + 25, c.get('settings').defaultKind);
   const out = { created: 0, updated: 0, failed: 0, errors: [] as { line: number; message: string }[], warnings: [] as string[] };
   const cats = new Map<string, number>();
+  const saved: number[] = [];
   let processed = 0;
   for (const row of plan) {
     const cost = 6 + (row.images ? 2 + row.images.length * 2 : 0);
@@ -619,7 +631,9 @@ admin.post('/import/apply', async (c) => {
         }
       }
       const id = await upsertProduct(db, input, row.targetId);
-      budget.left -= 4;
+      await refreshListings(db, s, { ids: [id] });
+      saved.push(id);
+      budget.left -= 6;
       if (row.images) await syncImages(c.env, t, !!uploadsBlocked(s.admin?.usage, s.usageGuard), origin, id, input.title, row.images, budget, out.warnings);
       row.targetId ? out.updated++ : out.created++;
     } catch (e) {
@@ -627,6 +641,7 @@ admin.post('/import/apply', async (c) => {
       out.errors.push({ line: row.line, message: e instanceof UserError ? e.say(t) : e instanceof Error ? e.message : t('Could not save this row.') });
     }
   }
+  announce(c, await slugsOf(db, saved));
   const next = offset + processed;
   if (next >= total) {
     await c.env.MEDIA.delete(`imports/${token}.csv`);
@@ -661,6 +676,38 @@ function readVariants(body: Record<string, unknown>): VariantInput[] {
   }));
 }
 
+/** Web addresses of listings, for telling search engines what changed. */
+async function slugsOf(db: D1Database, ids: number[]) {
+  const out: string[] = [];
+  for (let i = 0; i < ids.length; i += 90) {
+    const ch = ids.slice(i, i + 90);
+    const { results } = await db.prepare(`SELECT slug FROM products WHERE id IN (${ch.map(() => '?').join(',')})`).bind(...ch).all<{ slug: string }>();
+    out.push(...results.map((r) => r.slug));
+  }
+  return out;
+}
+
+/** Tells IndexNow search engines about changed or removed listings, after the response (see lib/aiseo.ts). */
+function announce(c: C, slugs: string[]) {
+  const s = c.get('settings');
+  if (!s.seo.indexNow || !slugs.length) return;
+  const origin = c.env.PUBLIC_HOST ? `https://${c.env.PUBLIC_HOST}` : new URL(c.req.url).origin;
+  const other = s.languageSwitch ? (s.language === 'en' ? 'ms' : 'en') : null;
+  const paths = slugs.flatMap((slug) => [`/p/${slug}`, ...(other ? [`/${other}/p/${slug}`] : [])]);
+  c.executionCtx.waitUntil(
+    (async () => {
+      let cur = s;
+      if (!/^[a-f0-9]{32}$/.test(cur.seo.indexNowKey)) {
+        // The first announcement creates the key the search engines check at /<key>.txt.
+        cur = await getSettings(c.env.DB);
+        cur.seo.indexNowKey = newIndexNowKey();
+        await saveSettings(c.env.DB, cur);
+      }
+      await pingIndexNow(cur, origin, paths);
+    })().catch((e) => console.error('IndexNow failed', e)),
+  );
+}
+
 async function saveProduct(c: C, id: number | null) {
   const env = c.env;
   const db = env.DB;
@@ -675,7 +722,7 @@ async function saveProduct(c: C, id: number | null) {
     return c.html(
       <ProductForm
         s={c.get('settings')}
-        p={{ ...(p ?? {}), title, summary: str('summary'), description: str('description'), option1_name: str('option1_name'), option2_name: str('option2_name') }}
+        p={{ ...(p ?? {}), title, summary: str('summary'), description: str('description'), option1_name: str('option1_name'), option2_name: str('option2_name'), specs: JSON.stringify(parseSpecLines(str('specs'))), faqs: JSON.stringify(parseFaqText(str('faqs'))), kind: str('kind') }}
         images={images}
         variants={variants.map((v, i) => ({ ...v, id: v.id ?? 0, product_id: id ?? 0, compare_cents: null, image_id: v.image_id ?? null, sort: i }))}
         categories={categories}
@@ -688,6 +735,25 @@ async function saveProduct(c: C, id: number | null) {
   const t = tr(c.get('settings'));
   if (!title) return fail(t('Give the {one} a name.', words(c.get('settings'))));
   const categoryId = Number(str('category_id')) || null;
+  const s = c.get('settings');
+  // The detail fields of the listing's type. Values of a type it no longer has become specifications.
+  const kindChoice = isKind(str('kind')) ? str('kind') : '';
+  const kind = kindOf({ kind: kindChoice, category_kind: categories.find((x) => x.id === categoryId)?.kind }, s.defaultKind);
+  const attrs: Record<string, string> = {};
+  for (const f of kind.fields) {
+    const v = str(`attr_${kind.id}_${f.key}`, 300);
+    if (v) attrs[f.key] = v;
+  }
+  let specs = parseSpecLines(str('specs'));
+  if (id) {
+    const before = await getProductById(db, id);
+    if (before) {
+      const oldKind = kindOf(before, s.defaultKind);
+      for (const [k, v] of Object.entries(parseAttrs(before.attrs))) {
+        if (oldKind.id !== kind.id && !kind.fields.some((f) => f.key === k)) specs = [...specs, [oldKind.fields.find((f) => f.key === k)?.label[ui(s).lang] ?? k, v]];
+      }
+    }
+  }
 
   // Upload new photos first so a bad file doesn't leave a half-saved product.
   const newKeys: string[] = [];
@@ -717,13 +783,17 @@ async function saveProduct(c: C, id: number | null) {
       availability: str('availability'),
       featured: !!str('featured'),
       published: !!str('published'),
-      specs: parseSpecLines(str('specs')),
+      specs,
+      kind: kindChoice,
+      attrs,
+      faqs: parseFaqText(str('faqs', 20_000)),
       option1_name: str('option1_name', 40),
       option2_name: str('option2_name', 40),
       variants,
     },
     id,
   );
+  await refreshListings(db, s, { ids: [id] });
 
   // Remove photos the admin ticked.
   const existing = await productImages(db, id);
@@ -742,6 +812,7 @@ async function saveProduct(c: C, id: number | null) {
   imgs.sort((a, b) => (a.id === cover ? -1 : b.id === cover ? 1 : 0));
   if (imgs.length) await db.batch(imgs.map((img, i) => db.prepare('UPDATE product_images SET sort = ? WHERE id = ?').bind(i, img.id)));
 
+  announce(c, await slugsOf(db, [id]));
   return c.redirect(`/admin/products/${id}?n=${c.req.path.endsWith('/new') ? 'created' : 'saved'}`);
 }
 
@@ -768,6 +839,7 @@ admin.post('/products/:id{[0-9]+}', async (c) => {
 admin.post('/products/:id{[0-9]+}/delete', async (c) => {
   const id = Number(c.req.param('id'));
   const keys = (await productImages(c.env.DB, id)).map((img) => img.key);
+  announce(c, await slugsOf(c.env.DB, [id]));
   await c.env.DB.prepare('DELETE FROM products WHERE id = ?').bind(id).run();
   await deleteUnusedImages(c.env, keys);
   return c.redirect('/admin/products?n=deleted');
@@ -796,12 +868,16 @@ admin.post('/products/:id{[0-9]+}/duplicate', async (c) => {
       featured: false,
       published: false,
       specs: parseSpecs(p.specs),
+      kind: p.kind,
+      attrs: parseAttrs(p.attrs),
+      faqs: parseFaqs(p.faqs),
       option1_name: p.option1_name,
       option2_name: p.option2_name,
       variants: variants.map((v) => ({ option1: v.option1, option2: v.option2, price_cents: v.price_cents, compare_cents: v.compare_cents, sku: '', availability: v.availability })),
     },
     null,
   );
+  await refreshListings(db, c.get('settings'), { ids: [newId] });
   if (images.length) {
     await db.batch(images.map((img) => db.prepare('INSERT INTO product_images (product_id, key, alt, sort, source_url) VALUES (?, ?, ?, ?, ?)').bind(newId, img.key, title, img.sort, img.source_url ?? '')));
     // Options pointing at a photo point at the copy's photo in the same position.
@@ -838,10 +914,12 @@ async function categorySlug(db: D1Database, name: string, exceptId?: number) {
   return `${base}-${Date.now()}`;
 }
 admin.post('/categories', async (c) => {
-  const name = String((await c.req.parseBody()).name ?? '').trim().slice(0, 60);
+  const body = await c.req.parseBody();
+  const name = String(body.name ?? '').trim().slice(0, 60);
   if (!name) return c.redirect('/admin/categories');
+  const kind = isKind(body.kind) ? body.kind : '';
   const max = await c.env.DB.prepare('SELECT COALESCE(MAX(sort), 0) AS m FROM categories').first<{ m: number }>();
-  await c.env.DB.prepare('INSERT INTO categories (name, slug, sort) VALUES (?, ?, ?)').bind(name, await categorySlug(c.env.DB, name), (max?.m ?? 0) + 1).run();
+  await c.env.DB.prepare('INSERT INTO categories (name, slug, sort, kind) VALUES (?, ?, ?, ?)').bind(name, await categorySlug(c.env.DB, name), (max?.m ?? 0) + 1, kind).run();
   return c.redirect('/admin/categories?n=cat_added');
 });
 admin.post('/categories/:id{[0-9]+}', async (c) => {
@@ -849,24 +927,102 @@ admin.post('/categories/:id{[0-9]+}', async (c) => {
   const body = await c.req.parseBody();
   const name = String(body.name ?? '').trim().slice(0, 60);
   if (name) {
-    await c.env.DB.prepare('UPDATE categories SET name = ?, slug = ?, sort = ? WHERE id = ?')
-      .bind(name, await categorySlug(c.env.DB, name, id), clampInt(String(body.sort ?? ''), -9999, 9999, 0), id)
+    await c.env.DB.prepare('UPDATE categories SET name = ?, slug = ?, sort = ?, kind = ?, description = ? WHERE id = ?')
+      .bind(name, await categorySlug(c.env.DB, name, id), clampInt(String(body.sort ?? ''), -9999, 9999, 0), isKind(body.kind) ? body.kind : '', String(body.description ?? '').trim().slice(0, 1000), id)
       .run();
+    await refreshListings(c.env.DB, c.get('settings'), { categoryId: id });
   }
   return c.redirect('/admin/categories?n=cat_saved');
 });
 admin.post('/categories/:id{[0-9]+}/delete', async (c) => {
   const id = Number(c.req.param('id'));
+  const { results: moved } = await c.env.DB.prepare('SELECT id FROM products WHERE category_id = ?').bind(id).all<{ id: number }>();
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE products SET category_id = NULL WHERE category_id = ?').bind(id),
     c.env.DB.prepare('DELETE FROM categories WHERE id = ?').bind(id),
   ]);
+  await refreshListings(c.env.DB, c.get('settings'), { ids: moved.map((r) => r.id) });
   return c.redirect('/admin/categories?n=cat_deleted');
 });
 
 /* ------------------------------------------------------------------ */
 /* Settings and account                                                */
 /* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+/* Search & AI                                                         */
+/* ------------------------------------------------------------------ */
+
+admin.get('/seo', async (c) => {
+  const s = c.get('settings');
+  const stats = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS total,
+       SUM(length(summary) >= 40) AS summary,
+       SUM(attrs NOT IN ('', '{}')) AS details,
+       SUM(faqs NOT IN ('', '[]')) AS faqs,
+       SUM((SELECT COUNT(*) FROM product_images i WHERE i.product_id = p.id) >= 3) AS photos
+     FROM products p WHERE published = 1`,
+  ).first<SeoStats>();
+  const origin = c.env.PUBLIC_HOST ? `https://${c.env.PUBLIC_HOST}` : new URL(c.req.url).origin;
+  const z = { total: 0, summary: 0, details: 0, faqs: 0, photos: 0 };
+  const st = Object.fromEntries(Object.entries({ ...z, ...stats }).map(([k, v]) => [k, Number(v) || 0])) as SeoStats;
+  return c.html(<SeoPage s={s} origin={origin} stats={st} notice={notice(c)} />);
+});
+
+/** "…/@6.1254,102.2381,17z", "?q=6.1254,102.2381" or "ll=…" in a map link. */
+function coordsFromMap(url: string): [string, string] | null {
+  const m = /@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/.exec(url) ?? /[?&](?:q|ll|query|destination)=(-?\d{1,2}\.\d+)(?:,|%2C)\s*(-?\d{1,3}\.\d+)/i.exec(url) ?? /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/.exec(url);
+  return m ? [m[1], m[2]] : null;
+}
+
+admin.post('/seo', async (c) => {
+  const prev = c.get('settings');
+  const body = await c.req.parseBody();
+  const str = (k: string, max = 200) => String(body[k] ?? '').trim().slice(0, max);
+  const coord = (k: string, limit: number) => {
+    const v = str(k, 20).replace(',', '.');
+    const n = Number(v);
+    return v && Number.isFinite(n) && Math.abs(n) <= limit ? String(n) : '';
+  };
+  let lat = coord('lat', 90);
+  let lng = coord('lng', 180);
+  if (!lat || !lng) [lat, lng] = coordsFromMap(prev.mapUrl) ?? ['', ''];
+  const hours = Object.fromEntries(
+    DAYS.map((d) => {
+      const state = str(`h_${d}`);
+      const open = str(`h_${d}_open`, 5);
+      const close = str(`h_${d}_close`, 5);
+      return [d, state === 'closed' ? 'closed' : state === 'open' && /^\d\d:\d\d$/.test(open) && /^\d\d:\d\d$/.test(close) ? `${open}-${close}` : ''];
+    }),
+  ) as Seo['hours'];
+  const next: Settings = {
+    ...prev,
+    secondary: { ...prev.secondary, faq: 'faq_secondary' in body ? str('faq_secondary', 8000) : prev.secondary.faq },
+    seo: normalizeSeo(
+      {
+        ...prev.seo,
+        businessType: BUSINESS_TYPES.some(([v]) => v === str('businessType')) ? str('businessType') : '',
+        street: str('street'), city: str('city', 80), region: str('region', 80), postcode: str('postcode', 12),
+        country: /^[A-Z]{2}$/.test(str('country')) ? str('country') : prev.seo.country,
+        lat, lng,
+        areaServed: str('areaServed'),
+        hours,
+        faq: str('faq', 8000).replace(/\r\n/g, '\n'),
+        ai: str('ai') as Seo['ai'],
+        indexNow: !!body.indexNow,
+        indexNowKey: /^[a-f0-9]{32}$/.test(prev.seo.indexNowKey) ? prev.seo.indexNowKey : newIndexNowKey(),
+        google: str('google', 100).replace(/^.*content="([^"]+)".*$/s, '$1'),
+        bing: str('bing', 100).replace(/^.*content="([^"]+)".*$/s, '$1'),
+        distanceUnit: str('distanceUnit') === 'mi' ? 'mi' : 'km',
+        areaUnit: str('areaUnit') === 'm2' ? 'm2' : 'sqft',
+      },
+      prev.locale,
+    ),
+  };
+  if (next.secondary.faq) next.secondary.faq = next.secondary.faq.replace(/\r\n/g, '\n');
+  await saveSettings(c.env.DB, next);
+  return c.redirect('/admin/seo?n=seo');
+});
 
 admin.get('/settings', (c) => c.html(<SettingsPage s={c.get('settings')} notice={notice(c)} />));
 /** Item words and availability labels. A newly picked preset wins (so it also works without JavaScript); otherwise the fields are used. */
@@ -928,7 +1084,8 @@ admin.post('/settings', async (c) => {
     language: isLang(str('language')) ? (str('language') as Settings['language']) : prev.language,
     adminLanguage: isLang(str('adminLanguage')) ? (str('adminLanguage') as Settings['adminLanguage']) : prev.adminLanguage,
     languageSwitch: !!body.languageSwitch,
-    secondary: { tagline: str('sec_tagline', 120), heroTitle: str('sec_heroTitle', 100), heroText: str('sec_heroText', 300), about: str('sec_about', 8000), messageTemplate: str('sec_messageTemplate', 500) },
+    secondary: { tagline: str('sec_tagline', 120), heroTitle: str('sec_heroTitle', 100), heroText: str('sec_heroText', 300), about: str('sec_about', 8000), messageTemplate: str('sec_messageTemplate', 500), faq: prev.secondary.faq },
+    defaultKind: isKind(str('defaultKind')) ? str('defaultKind') : prev.defaultKind,
     watermark: {
       enabled: !!body.wm_enabled,
       mode: str('wm_mode') === 'logo' ? 'logo' : 'text',
@@ -962,6 +1119,7 @@ admin.post('/settings', async (c) => {
     throw e;
   }
   await saveSettings(c.env.DB, next);
+  if (next.defaultKind !== prev.defaultKind) await refreshListings(c.env.DB, next, { all: true });
   return c.redirect('/admin/settings?n=settings');
 });
 

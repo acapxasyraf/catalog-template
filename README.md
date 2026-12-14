@@ -17,14 +17,15 @@ There is no separate frontend build. `wrangler deploy` ships everything.
 
 **Public site**
 - Home: headline, large search box, categories, featured products, newest products, seller summary
-- Product listing: full-text search with stemming, so “vases” finds “vase” and “lighting” finds “lamp” products in the Lighting category; titles, summaries, codes, categories and option values are searched. A misspelt search with no results is corrected (“vaze” shows results for “vase”, with a link back). Price range and “hide out-of-stock” filters, category chips whose counts follow the search, sorting, pagination (24 per page)
-- Product page: swipeable photo gallery, price and stock, specifications, seller card, related products
+- Product listing: full-text search with stemming, so “vases” finds “vase” and “lighting” finds “lamp” products in the Lighting category; titles, summaries, codes, categories and option values are searched. A misspelt search with no results is corrected (“vaze” shows results for “vase”, with a link back). Price range and “hide out-of-stock” filters, filters by the details of the category's type (make, year, transmission, fuel for cars; brand, RAM, storage for electronics…), each with its count, category chips whose counts follow the search, sorting, pagination (24 per page)
+- Product page: swipeable photo gallery, price and stock (with “per day”, “per month” or “from” for rentals, property and services), key facts of its type (year, mileage, transmission for a car; processor and RAM for a laptop), specifications, questions and answers, seller card, related products
+- Listing types: cars and vehicles, electronics, fashion, food, property, services, rentals and general products, side by side in one store. See *Listing types* below
 - Product options (for example Size and Colour): each option has its own price, stock, product code and photo. Picking an option updates the price, stock, photo and contact links without reloading, and the address becomes `?v=<id>` so the link opens that option. Cards show “From $X” when options differ in price
 - Contact buttons, shown according to the admin's preferences: **WhatsApp, Call, SMS, Email**. WhatsApp, SMS and email messages include the product link and the chosen option (message text is editable in admin). Taps are counted for the admin dashboard: no cookies, no stored IP address (a daily-rotating hashed visitor id), bots ignored, repeats within 30 minutes ignored
 - Share button (native share sheet on phones, otherwise copies the link)
 - About-the-seller page: story, owner, address and map link, opening hours, contact, social links
 - Installable PWA: dynamic manifest using the store name, theme colour and logo, an install button, an iOS “Add to Home Screen” hint, and a service worker for offline use (visited pages and images keep working; other pages show an offline screen)
-- Sharing and search engines: link previews (Open Graph and Twitter tags with a PNG or JPEG image, never SVG), product structured data (price or price range), canonical links that keep the category and page, `noindex` on search and filter results, `/robots.txt`, and a sitemap index at `/sitemap.xml` with product sitemaps of 5,000 links each, including photos
+- Sharing and search engines: link previews (Open Graph and Twitter tags with a PNG or JPEG image, never SVG), structured data on every page (see *Search engines and AI assistants* below), canonical links that keep the category and page, `noindex` on search and filter results, `/robots.txt`, and a sitemap index at `/sitemap.xml` with product sitemaps of 5,000 links each, including photos
 - Mobile-first: bottom tab bar, sticky contact bar on product pages, safe-area aware
 - English and Bahasa Melayu: every page in both languages, with a BM / EN switch. See *Languages* below
 - Transitions: product photos animate from the grid into the product page (View Transitions API), a hero entrance animation, image fade-in, press feedback. `prefers-reduced-motion` is respected
@@ -36,11 +37,13 @@ There is no separate frontend build. `wrangler deploy` ships everything.
 - Products: search, filter by status and category, sort (including by enquiries), paginated list; add, edit, duplicate (a hidden copy with the same details, options and photos) and delete; multiple photos (resized in the browser to 1600 px JPEG before upload, so they work in WhatsApp previews), choose the main photo, specifications, featured and hidden flags, stock status, "was" price; options with a generator that creates every combination (for example 3 sizes × 2 colours)
 - Bulk edits: tick products (or every product matching the current filter) to show, hide, feature, change stock, move category or delete
 - CSV export and import: download all products, edit them in Excel or Google Sheets, and upload again. The import shows a preview (new, updated, rows with problems) before saving anything, then saves in small steps with a progress bar. See *CSV format* below
-- Categories: add, rename, reorder, delete
+- Categories: add, rename, reorder, delete; give each a listing type and an introduction
 - Photo watermark (optional): the store name, your own text or the logo, stamped in a corner or the centre of every photo uploaded from then on
 - Usage: Cloudflare free-allowance meters and a guard. See *Free-tier guard* below
 - Appearance: ready-made styles, fonts, corners, background, layout and photo shape, home page top and section order, with a live preview. See *Appearance and texts* below
 - Texts: change any wording visitors see, in English and Malay
+- Search & AI: business type, address, map position, opening hours, the questions customers ask, what AI crawlers may do, Google and Bing verification, IndexNow. See *Search engines and AI assistants* below
+- Search readiness: each listing's form shows what would help it be found (summary, description, photos, details, questions)
 - Store settings: languages, what the store sells (the word for its items and its availability labels, in English and Malay), logo upload (also generates the app icons), store name and tagline, home headline, about text, owner, address, hours, map link, currency and number format, WhatsApp, phone and email, which contact methods to show, the message template, and social links
 - Visits: page views, visitors and the most viewed listings over 30 days, counted without cookies
 - Account: change password, recent activity (yours, support's and enquiries), support access switch, log out
@@ -156,6 +159,60 @@ Fonts are self-hosted from `public/fonts` under the SIL Open Font License: Brico
 Albert Sans, Fraunces, Source Sans 3, Barlow, Barlow Condensed, Nunito, DM Serif Display and
 DM Sans. Only the chosen pair is preloaded.
 
+## Listing types
+
+A store can sell cars, laptops, clothes, food, property, services and rentals at the same time. Each
+category has a type (Admin → Categories), and a listing can override it; categories without one use
+the store's usual type (Store settings → What you sell, set automatically from the word for its
+items: “cars” means vehicles, “laptops” electronics, “services” services).
+
+| Type | Detail fields | Filters | schema.org |
+|---|---|---|---|
+| General products | brand, model, condition, colour, material, size, weight, warranty, barcode | brand, condition | `Product` |
+| Cars and vehicles | make, model, variant, year, mileage, transmission, fuel, engine, body, colour, condition (new, recond, used), seats, drive, previous owners | make, year, transmission, fuel, body, condition | `Product` + `Car` |
+| Electronics | brand, model, processor, RAM, storage, screen, graphics, OS, battery, condition, colour, warranty, barcode | brand, RAM, storage, condition | `Product` |
+| Fashion | brand, size, colour, material, for (men, women…), condition, care | brand, for, condition | `Product` |
+| Food | halal, portion, ingredients, contains, suitable for, keeps for, order ahead | halal | `Product` (`HalalDiet`) |
+| Property | sale or rent, property type, location, built-up, land, bedrooms, bathrooms, tenure, furnishing, price is | sale or rent, type, location, bedrooms, tenure | `Product`, leased offers for rent |
+| Services | type of service, price is, area covered, duration, includes, how to book, guarantee | area | `Service` |
+| Rentals | price is (per hour, day, week, month), minimum, deposit, includes, pick-up or delivery, brand, model, condition | brand, condition | `Product`, leased offer with a unit price |
+
+Values are stored as the owner typed them (`products.attrs`). Fields with suggestions recognise other
+wordings (“Auto”, “AT”, “Automatik” are all Automatic), so pages show the standard word in the
+page's language, filters group them (`products.facets`) and structured data uses the schema.org
+term. Distances and areas use kilometres or miles and square feet or square metres by country
+(Admin → Search & AI). Specification lines whose label matches a field (“Year: 2019”, “Tahun: 2019”)
+fill that field, for listings written before types existed and for spreadsheet imports; when a
+listing's type changes, details the new type has no field for go back to its specifications, so
+nothing is lost. The fields and their wording are in `src/lib/kinds.ts`.
+
+## Search engines and AI assistants
+
+- **Structured data** (schema.org JSON-LD, one `@graph` per page): each listing as its type (`Car`
+  with make, model, year, mileage, transmission and fuel; `Service` with provider and area;
+  `Product` with brand, condition, barcode), its offer (price or price range, availability,
+  condition, unit price, leased or sold, the store as seller), breadcrumbs and its questions as
+  `FAQPage`. The store is one node (`/#store`) of its business type (`AutoDealer`,
+  `ElectronicsStore`…) with address, map position, opening hours, phone, area served and social
+  links. The home page adds `WebSite` with a search action, category pages a `CollectionPage` with
+  an `ItemList`, and the About page the store's questions.
+- **robots.txt** follows Admin → Search & AI → AI assistants: allow all; answers only (blocks
+  training crawlers such as GPTBot, ClaudeBot, Google-Extended and CCBot, allows OAI-SearchBot,
+  Claude-SearchBot, PerplexityBot and the like); or block AI. It also sends a `Content-Signal`
+  line. Cloudflare's own managed robots.txt, if switched on for the domain, is added in front by
+  Cloudflare and the admin page warns about it.
+- **`/llms.txt`**: the store, its contact details, hours, categories, the newest 200 listings with
+  price and key facts, and its questions, as Markdown for AI assistants. Each listing is also
+  available as Markdown at `/p/<slug>.md` (linked from its page). Both are hidden when AI is blocked.
+- **`/feeds/products.xml`**: a Google Merchant Center feed for free listings in Google Shopping.
+  Listings of the general, electronics, fashion and food types with a price and a photo; cars,
+  property, services and rentals are left out because Merchant Center does not accept them there.
+- **IndexNow**: adding, editing, hiding or deleting listings tells Bing, Yandex, Naver and Seznam
+  within minutes. The key is created on first use and served at `/<key>.txt`. Local addresses are
+  never announced.
+- Google and Bing verification codes go in Admin → Search & AI, which also lists the addresses to
+  give them (sitemap, feed).
+
 ## Admin tour and guide
 
 The first time an owner logs in, the admin walks them through itself: each step highlights a part of
@@ -240,6 +297,8 @@ Download **Products → Export** for a full example, or **Import → template** 
 | `price`, `compare_price` | `45` or `45.50`; empty price means “Price on request” |
 | `availability` | `in_stock`, `low_stock`, `out_of_stock` or `preorder` |
 | `featured`, `published` | `yes` or `no` |
+| `type` | Listing type: `general`, `vehicle`, `electronics`, `fashion`, `food`, `property`, `service` or `rental`; empty uses the category's type |
+| `details` | The type's detail fields, `Make: Toyota \| Year: 2019 \| Mileage: 45000`. Labels the type does not have are kept as specifications |
 | `specs` | `Material: Stoneware \| Size: 18 cm` |
 | `images` | Photo addresses separated by `\|`; web addresses are downloaded into R2 (JPEG, PNG, WebP, GIF or AVIF, up to 10 MB) |
 | `option1_name`, `option2_name` | For example `Size` and `Colour` |

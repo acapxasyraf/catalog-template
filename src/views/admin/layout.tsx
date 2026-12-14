@@ -1,14 +1,14 @@
 import { raw } from 'hono/html';
 import type { Child } from 'hono/jsx';
 import type { Settings } from '../../lib/types';
-import { IconBox, IconExternal, IconGrid, IconLogout, IconMail, IconPalette, IconSettings, IconTag, IconText, IconUser } from '../icons';
+import { IconBox, IconExternal, IconGlobe, IconGrid, IconLogout, IconMail, IconPalette, IconSettings, IconTag, IconText, IconUser } from '../icons';
 import { ASSET_VERSION, Monogram, themeStyle } from '../site/layout';
 import { words } from '../../lib/wording';
 import { clientTextsJson, tr, ui, type T } from '../../lib/i18n';
 import { BLOCK_AT, level, worst, type Meter } from '../../lib/usage';
 import { HELP_FOR, fill, tourSteps } from '../../lib/guide';
 
-export type Section = 'dashboard' | 'products' | 'enquiries' | 'categories' | 'settings' | 'appearance' | 'texts' | 'usage' | 'account' | 'guide';
+export type Section = 'dashboard' | 'products' | 'enquiries' | 'categories' | 'settings' | 'appearance' | 'texts' | 'usage' | 'account' | 'guide' | 'seo';
 
 export function AdminShell({ s, title, children }: { s: Settings; title: string; children: Child }) {
   const lang = ui(s).lang;
@@ -37,7 +37,7 @@ export function AdminShell({ s, title, children }: { s: Settings; title: string;
 }
 
 /** Menu items that only show in the side menu on a computer; on phones they are under Account → More. */
-const MORE: Section[] = ['categories', 'appearance', 'texts', 'usage', 'guide'];
+const MORE: Section[] = ['categories', 'appearance', 'texts', 'seo', 'usage', 'guide'];
 
 export function AdminLayout({ s, title, section, notice, error, children, actions }: { s: Settings; title: string; section: Section; notice?: string; error?: string; children: Child; actions?: Child }) {
   const t = tr(s);
@@ -52,6 +52,7 @@ export function AdminLayout({ s, title, section, notice, error, children, action
     ['settings', t('Store settings'), '/admin/settings', <IconSettings />],
     ['appearance', t('Appearance'), '/admin/appearance', <IconPalette />],
     ['texts', t('Texts'), '/admin/texts', <IconText />],
+    ['seo', t('Search & AI'), '/admin/seo', <IconGlobe />],
     ['usage', t('Usage'), '/admin/usage', <IconGauge />],
     ['account', t('Account'), '/admin/account', <IconUser />],
     ['guide', t('Guide'), '/admin/guide', <IconHelp />],

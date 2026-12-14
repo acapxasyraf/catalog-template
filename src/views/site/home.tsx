@@ -1,3 +1,5 @@
+import { kindById } from '../../lib/kinds';
+import { jsonLd, storeNode, websiteNode } from '../../lib/structured';
 import type { Category, ProductRow, Settings } from '../../lib/types';
 import { contactLinks, mediaUrl } from '../../lib/util';
 import { href, storeText, tr } from '../../lib/i18n';
@@ -69,7 +71,7 @@ export function HomePage({ s, featured, latest, categories, total, canonical }: 
     ),
   };
   return (
-    <Layout s={s} nav="home" canonical={canonical}>
+    <Layout s={s} nav="home" canonical={canonical} head={jsonLd([websiteNode(s, new URL(canonical).origin), storeNode(s, new URL(canonical).origin, kindById(s.defaultKind))])}>
       <section class="hero">
         {bannerKey && <img class="hero-banner" src={mediaUrl(bannerKey)} alt="" width={1600} height={900} loading={banner ? 'eager' : 'lazy'} fetchpriority={banner ? 'high' : undefined} decoding="async" />}
         <div class="hero-text">

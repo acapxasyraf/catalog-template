@@ -2,7 +2,7 @@ import { msg } from './i18n';
 import type { Category, ProductImage, ProductRow, Variant } from './types';
 
 const BASE_SELECT = `
-  SELECT p.*, c.name AS category_name, c.slug AS category_slug,
+  SELECT p.*, c.name AS category_name, c.slug AS category_slug, c.kind AS category_kind,
     (SELECT key FROM product_images i WHERE i.product_id = p.id ORDER BY i.sort, i.id LIMIT 1) AS image_key
   FROM products p
   LEFT JOIN categories c ON c.id = p.category_id`;
@@ -29,6 +29,8 @@ export type ListOptions = {
   minCents?: number | null;
   maxCents?: number | null;
   inStock?: boolean;
+  /** Detail filters, by field key: standard values as in products.facets ({ transmission: 'auto' }). */
+  facets?: Record<string, string>;
 };
 
 export const SORTS: Record<string, string> = {
@@ -50,7 +52,7 @@ export const ADMIN_SORTS: Record<string, string> = {
 const ENQUIRY_COUNT = `(SELECT COUNT(*) FROM enquiries e WHERE e.product_id = p.id AND e.created_at >= datetime('now', '-30 days'))`;
 
 /** WHERE clause + params shared by the listing, its count and the category counts. */
-function filters(o: ListOptions, ignoreCategory = false) {
+function filters(o: ListOptions, ignoreCategory = false, ignoreFacet: string | true | null = null) {
   const where: string[] = [];
   const params: unknown[] = [];
   let join = '';
@@ -77,6 +79,13 @@ function filters(o: ListOptions, ignoreCategory = false) {
     params.push(o.maxCents);
   }
   if (o.inStock) where.push("p.availability != 'out_of_stock'");
+  if (ignoreFacet !== true) {
+    for (const [key, value] of Object.entries(o.facets ?? {})) {
+      if (key === ignoreFacet || !/^[a-zA-Z]{1,30}$/.test(key) || !value) continue;
+      where.push('json_extract(p.facets, ?) = ?');
+      params.push(`$.${key}`, value);
+    }
+  }
   return { join, where: where.length ? `WHERE ${where.join(' AND ')}` : '', params, match };
 }
 
@@ -121,12 +130,37 @@ export async function matchingIds(db: D1Database, o: ListOptions, limit = 5000) 
 
 /** Product counts per category for the current search and filters (category itself ignored). */
 export async function categoryCounts(db: D1Database, o: ListOptions): Promise<Map<number, number>> {
-  const f = filters(o, true);
+  const f = filters(o, true, true);
   const { results } = await db
     .prepare(`SELECT p.category_id AS id, COUNT(*) AS n FROM products p ${f.join} ${f.where} GROUP BY p.category_id`)
     .bind(...f.params)
     .all<{ id: number | null; n: number }>();
   return new Map(results.filter((r) => r.id !== null).map((r) => [r.id as number, r.n]));
+}
+
+export type FacetCount = { value: string; label: string; n: number };
+
+/**
+ * For each detail filter: its values among the listings matching everything else, most common first,
+ * with the wording most listings used ("Toyota").
+ */
+export async function facetCounts(db: D1Database, o: ListOptions, keys: string[]): Promise<Map<string, FacetCount[]>> {
+  const out = new Map<string, FacetCount[]>();
+  const safe = keys.filter((k) => /^[a-zA-Z]{1,30}$/.test(k));
+  if (!safe.length) return out;
+  const stmts = safe.map((key) => {
+    const f = filters(o, false, key);
+    const cond = `json_extract(p.facets, '$.${key}') IS NOT NULL`;
+    return db
+      .prepare(
+        `SELECT json_extract(p.facets, '$.${key}') AS value, COUNT(*) AS n, MAX(json_extract(p.attrs, '$.${key}')) AS label
+         FROM products p ${f.join} ${f.where ? `${f.where} AND ${cond}` : `WHERE ${cond}`} GROUP BY value ORDER BY n DESC, value LIMIT 40`,
+      )
+      .bind(...f.params);
+  });
+  const res = await db.batch(stmts);
+  safe.forEach((key, i) => out.set(key, (res[i].results as FacetCount[]).map((r) => ({ value: String(r.value), label: String(r.label ?? r.value), n: r.n }))));
+  return out;
 }
 
 /* ---------------- Typo correction ---------------- */

@@ -160,6 +160,10 @@
   "area": "listings"
  },
  {
+  "text": "Any",
+  "area": "listings"
+ },
+ {
   "text": "Price ({symbol})",
   "area": "listings"
  },
@@ -244,6 +248,10 @@
   "area": "product"
  },
  {
+  "text": "Key facts",
+  "area": "product"
+ },
+ {
   "text": "Ask about this {one}",
   "area": "product"
  },
@@ -296,6 +304,10 @@
   "area": "product"
  },
  {
+  "text": "Questions and answers",
+  "area": "product"
+ },
+ {
   "text": "More in {category}",
   "area": "product"
  },
@@ -345,6 +357,14 @@
  },
  {
   "text": "Open in maps",
+  "area": "about"
+ },
+ {
+  "text": "Opening hours",
+  "area": "about"
+ },
+ {
+  "text": "Closed",
   "area": "about"
  },
  {

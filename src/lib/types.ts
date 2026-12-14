@@ -64,7 +64,7 @@ export type Settings = {
   /** Language of the admin area. */
   adminLanguage: Lang;
   /** Store texts in the second language; empty ones fall back to the main language. */
-  secondary: { tagline: string; heroTitle: string; heroText: string; about: string; messageTemplate: string };
+  secondary: { tagline: string; heroTitle: string; heroText: string; about: string; messageTemplate: string; faq: string };
   /** Stamp new photo uploads with the logo or store name. */
   watermark: { enabled: boolean; mode: 'logo' | 'text'; position: 'br' | 'bl' | 'tr' | 'tl' | 'c'; text: string };
   /** Refuse new uploads when Cloudflare's free allowance is nearly used up. */
@@ -73,12 +73,55 @@ export type Settings = {
   supportAccess: boolean;
   /** Fonts, shapes, background, listing layout and home page sections. */
   appearance: Appearance;
+  /** The listing type used when neither the listing nor its category has one (template 1.7). */
+  defaultKind: string;
+  /** Business details, opening hours, questions and AI settings for search engines (template 1.7). */
+  seo: Seo;
   /** The seller's own wording for site texts, per language: English text (the key) → their version. */
   texts: Partial<Record<Lang, Record<string, string>>>;
   /** Per-request language context. Never saved. */
   ui?: Ui;
   /** Admin pages only: latest free-tier check and new-enquiry count. Never saved. */
   admin?: { usage: UsageSnapshot | null; unread: number; support: string; hub: boolean; tour: { index: number; mandatory: boolean } | null };
+};
+
+export const DAYS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'] as const;
+export type Day = (typeof DAYS)[number];
+
+export type Seo = {
+  /** schema.org business type (AutoDealer, ElectronicsStore…); empty: from the usual listing type. */
+  businessType: string;
+  /** ISO country code, e.g. MY. */
+  country: string;
+  street: string;
+  city: string;
+  region: string;
+  postcode: string;
+  /** Map position, as typed (decimal degrees). */
+  lat: string;
+  lng: string;
+  /** Where the store sells or works, e.g. "Kelantan and Terengganu". */
+  areaServed: string;
+  /** Each day: "09:00-18:00", "closed", or "" (not given). */
+  hours: Record<Day, string>;
+  distanceUnit: 'km' | 'mi';
+  areaUnit: 'sqft' | 'm2';
+  /** AI crawlers in robots.txt: all, only those that answer people's questions (not training), or none. */
+  ai: 'all' | 'search' | 'none';
+  /** Tell Bing and others about changed listings straight away (IndexNow). */
+  indexNow: boolean;
+  indexNowKey: string;
+  /** Site verification codes from Google Search Console and Bing Webmaster Tools. */
+  google: string;
+  bing: string;
+  /** Questions customers often ask, in the main language: blocks of "question line, answer lines". */
+  faq: string;
+};
+
+export const DEFAULT_SEO: Seo = {
+  businessType: '', country: 'MY', street: '', city: '', region: '', postcode: '', lat: '', lng: '', areaServed: '',
+  hours: { mo: '', tu: '', we: '', th: '', fr: '', sa: '', su: '' },
+  distanceUnit: 'km', areaUnit: 'sqft', ai: 'all', indexNow: true, indexNowKey: '', google: '', bing: '', faq: '',
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -115,15 +158,17 @@ export const DEFAULT_SETTINGS: Settings = {
   language: 'en',
   languageSwitch: true,
   adminLanguage: 'en',
-  secondary: { tagline: '', heroTitle: '', heroText: '', about: '', messageTemplate: '' },
+  secondary: { tagline: '', heroTitle: '', heroText: '', about: '', messageTemplate: '', faq: '' },
   watermark: { enabled: false, mode: 'text', position: 'br', text: '' },
   usageGuard: true,
   supportAccess: true,
   appearance: DEFAULT_APPEARANCE,
+  defaultKind: 'general',
+  seo: DEFAULT_SEO,
   texts: {},
 };
 
-export type Category = { id: number; name: string; slug: string; sort: number; count?: number };
+export type Category = { id: number; name: string; slug: string; sort: number; kind: string; description: string; count?: number };
 
 export type ProductRow = {
   id: number;
@@ -140,6 +185,16 @@ export type ProductRow = {
   category_id: number | null;
   category_name?: string | null;
   category_slug?: string | null;
+  /** The category's listing type ('' = the store's usual type). */
+  category_kind?: string | null;
+  /** This listing's own type ('' = its category's). */
+  kind: string;
+  /** Detail fields of its type, JSON { key: text }. */
+  attrs: string;
+  /** Questions and answers, JSON [[question, answer], ...]. */
+  faqs: string;
+  /** Filter values in one standard wording, JSON { key: value } (set by refreshListings). */
+  facets?: string;
   sku: string;
   availability: string;
   featured: number;

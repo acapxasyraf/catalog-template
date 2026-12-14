@@ -1,6 +1,7 @@
 import { msg, type T } from './i18n';
 import type { ProductInput, VariantInput } from './save';
-import { parseSpecLines } from './save';
+import { parseFaqs, parseSpecLines } from './save';
+import { KINDS, fieldForLabel, isKind, kindOf, parseAttrs, type Kind } from './kinds';
 import type { Category, ProductImage, ProductRow, Variant } from './types';
 import { AVAILABILITY, parseMoney, parseSpecs } from './util';
 import { WORDING_PRESETS } from './wording';
@@ -45,7 +46,7 @@ export const toCsv = (rows: unknown[][]) => '﻿' + rows.map((r) => r.map(cell).
 
 export const COLUMNS = [
   'id', 'slug', 'title', 'summary', 'description', 'category', 'price', 'compare_price', 'availability', 'sku',
-  'featured', 'published', 'specs', 'images', 'option1_name', 'option2_name', 'variants',
+  'featured', 'published', 'specs', 'images', 'option1_name', 'option2_name', 'variants', 'type', 'details',
 ] as const;
 
 export const COLUMN_HELP: [string, string][] = [
@@ -59,11 +60,15 @@ export const COLUMN_HELP: [string, string][] = [
   ['images', msg('Photo addresses separated by |. Web addresses are downloaded into your store.')],
   ['option1_name, option2_name', msg('Option names such as Size and Colour. Leave empty when there are no options.')],
   ['variants', msg('One entry per option, separated by |. Each entry: values; price; availability; SKU. Example: Small / Blue; 45.00; in_stock; VAS-S-B | Large / Blue; 65.00; low_stock; VAS-L-B')],
+  ['type', msg('Listing type: general, vehicle, electronics, fashion, food, property, service or rental. Leave empty to use the category’s type.')],
+  ['details', msg('Detail fields of the type, Label: value pairs separated by |, e.g. Make: Toyota | Year: 2019 | Mileage: 45000. Labels the type does not have are kept as specifications.')],
 ];
 
 const fmtMoney = (c: number | null) => (c === null ? '' : (c / 100).toFixed(2));
 
-export function exportRow(origin: string, p: ProductRow & { category_name?: string | null }, images: ProductImage[], variants: Variant[]) {
+export function exportRow(origin: string, p: ProductRow & { category_name?: string | null }, images: ProductImage[], variants: Variant[], kind: Kind) {
+  const attrs = parseAttrs(p.attrs);
+  const details = kind.fields.filter((f) => attrs[f.key]).map((f) => `${f.label.en}: ${attrs[f.key]}`).join(' | ');
   const imageRefs = images.map((i) => (i.key.startsWith('ph:') ? i.key : `${origin}/media/${i.key}`));
   const variantText = variants
     .map((v) => [[v.option1, v.option2].filter(Boolean).join(' / '), fmtMoney(v.price_cents), v.availability, v.sku].join('; '))
@@ -72,6 +77,7 @@ export function exportRow(origin: string, p: ProductRow & { category_name?: stri
     p.id, p.slug, p.title, p.summary, p.description, p.category_name ?? '', fmtMoney(p.price_cents), fmtMoney(p.compare_cents),
     p.availability, p.sku, p.featured ? 'yes' : 'no', p.published ? 'yes' : 'no',
     parseSpecs(p.specs).map(([k, v]) => `${k}: ${v}`).join(' | '), imageRefs.join(' | '), p.option1_name, p.option2_name, variantText,
+    p.kind, details,
   ];
 }
 
@@ -106,7 +112,7 @@ type Existing = Map<string, ProductRow>; // by id and by slug
  * Validates the sheet and works out what each row will do. Writes nothing.
  * Columns missing from the header keep the product's current values.
  */
-export function planImport(rows: string[][], existingById: Existing, existingBySlug: Existing, categories: Category[], t: T): { header: string[]; plan: PlannedRow[]; fatal: string | null } {
+export function planImport(rows: string[][], existingById: Existing, existingBySlug: Existing, categories: Category[], t: T, defaultKind = 'general'): { header: string[]; plan: PlannedRow[]; fatal: string | null } {
   if (!rows.length) return { header: [], plan: [], fatal: t('The file is empty.') };
   const header = rows[0].map((h) => h.trim().toLowerCase().replace(/\s+/g, '_'));
   if (!header.includes('title') && !header.includes('id') && !header.includes('slug')) {
@@ -127,10 +133,12 @@ export function planImport(rows: string[][], existingById: Existing, existingByS
           price_cents: existing.price_cents, compare_cents: existing.compare_cents, category_id: existing.category_id, sku: existing.sku,
           availability: existing.availability, featured: !!existing.featured, published: !!existing.published, specs: parseSpecs(existing.specs),
           option1_name: existing.option1_name, option2_name: existing.option2_name, variants: [],
+          kind: existing.kind ?? '', attrs: parseAttrs(existing.attrs), faqs: parseFaqs(existing.faqs),
         }
       : {
           title: '', summary: '', description: '', price_cents: null, compare_cents: null, category_id: null, sku: '',
           availability: 'in_stock', featured: false, published: true, specs: [], option1_name: '', option2_name: '', variants: [],
+          kind: '', attrs: {}, faqs: [],
         };
     const input = { ...base };
     if (has('title')) input.title = get('title');
@@ -177,6 +185,25 @@ export function planImport(rows: string[][], existingById: Existing, existingByS
       }
       if (vs.length && !input.option1_name) errors.push(t('Options are listed but option1_name is empty.'));
       input.variants = vs;
+    }
+    if (has('type')) {
+      const v = get('type').toLowerCase();
+      const k = KINDS.find((x) => x.id === v || x.name.en.toLowerCase() === v || x.name.ms.toLowerCase() === v);
+      if (!v) input.kind = '';
+      else if (k) input.kind = k.id;
+      else errors.push(t('Type “{value}” is not one of general, vehicle, electronics, fashion, food, property, service, rental.', { value: get('type') }));
+    }
+    if (has('details') && get('details')) {
+      // Labels are matched against the listing's type (its own, its category's, or the store's usual one).
+      const cat = categories.find((c) => c.id === input.category_id);
+      const kind = kindOf({ kind: isKind(input.kind) ? input.kind : '', category_kind: cat?.kind }, defaultKind);
+      const attrs: Record<string, string> = {};
+      for (const [label, value] of parseSpecLines(get('details'), /\|/)) {
+        const f = fieldForLabel(kind, label);
+        if (f) attrs[f.key] = value;
+        else if (value) input.specs = [...input.specs, [label, value]];
+      }
+      input.attrs = attrs;
     }
     if (!input.title) errors.push(t('Title is empty.'));
     plan.push({

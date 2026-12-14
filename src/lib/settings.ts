@@ -2,6 +2,8 @@ import type { Settings } from './types';
 import { DEFAULT_SETTINGS } from './types';
 import { WORDING_PRESETS, presetForEnglish } from './wording';
 import { normalizeAppearance } from './appearance';
+import { AREA_SQFT, DISTANCE_MILES, isKind, kindForWording } from './kinds';
+import { DAYS, DEFAULT_SEO, type Seo } from './types';
 
 const LEGACY_WORDING: Partial<Settings> = WORDING_PRESETS.find((p) => p.id === 'products')!.wording;
 
@@ -30,6 +32,9 @@ export async function getSettings(db: D1Database): Promise<Settings> {
     secondary: { ...DEFAULT_SETTINGS.secondary, ...(stored.secondary ?? {}) },
     watermark: { ...DEFAULT_SETTINGS.watermark, ...(stored.watermark ?? {}) },
     appearance: normalizeAppearance(stored.appearance),
+    // Stores from before listing types: guess from what they call their items ("car" → vehicles).
+    defaultKind: isKind(stored.defaultKind) ? stored.defaultKind : kindForWording(String(stored.itemSingular ?? legacy.itemSingular ?? '')),
+    seo: normalizeSeo(stored.seo, stored.locale ?? DEFAULT_SETTINGS.locale),
     texts: { en: { ...(stored.texts?.en ?? {}) }, ms: { ...(stored.texts?.ms ?? {}) } },
     ui: undefined,
     admin: undefined,
@@ -42,4 +47,25 @@ export async function saveSettings(db: D1Database, s: Settings) {
     .prepare("INSERT INTO settings (key, value) VALUES ('store', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .bind(JSON.stringify(stored))
     .run();
+}
+
+/** Search settings with defaults; the country comes from the number format (en-MY → MY) until it is set. */
+export function normalizeSeo(v: Partial<Seo> | undefined, locale: string): Seo {
+  const country = /^[A-Z]{2}$/.test(String(v?.country ?? '')) ? v!.country! : (locale.split('-')[1] ?? 'MY').toUpperCase().slice(0, 2);
+  const str = (x: unknown, max = 200) => (typeof x === 'string' ? x.slice(0, max) : '');
+  const hours = Object.fromEntries(DAYS.map((d) => {
+    const h = str(v?.hours?.[d], 20);
+    return [d, h === 'closed' || /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(h) ? h : ''];
+  })) as Seo['hours'];
+  return {
+    ...DEFAULT_SEO,
+    ...(v ?? {}),
+    country,
+    hours,
+    distanceUnit: v?.distanceUnit === 'mi' || v?.distanceUnit === 'km' ? v.distanceUnit : DISTANCE_MILES.includes(country) ? 'mi' : 'km',
+    areaUnit: v?.areaUnit === 'm2' || v?.areaUnit === 'sqft' ? v.areaUnit : AREA_SQFT.includes(country) ? 'sqft' : 'm2',
+    ai: v?.ai === 'search' || v?.ai === 'none' ? v.ai : 'all',
+    indexNow: v?.indexNow !== false,
+    faq: str(v?.faq, 8000),
+  };
 }

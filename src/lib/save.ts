@@ -26,6 +26,10 @@ export type ProductInput = {
   featured: boolean;
   published: boolean;
   specs: [string, string][];
+  /** Listing type ('' = the category's), detail fields and questions (template 1.7). */
+  kind: string;
+  attrs: Record<string, string>;
+  faqs: [string, string][];
   option1_name: string;
   option2_name: string;
   variants: VariantInput[];
@@ -65,13 +69,14 @@ export async function upsertProduct(db: D1Database, input: ProductInput, id: num
     slug, input.title.slice(0, 160), input.summary.slice(0, 240), input.description.slice(0, 20_000), input.price_cents, input.compare_cents,
     input.category_id, input.sku.slice(0, 60), sum.availability, input.featured ? 1 : 0, input.published ? 1 : 0,
     JSON.stringify(input.specs.slice(0, 40)), variants.length ? o1 : '', variants.length ? o2 : '', sum.min, sum.max,
+    input.kind, JSON.stringify(cleanAttrs(input.attrs)), JSON.stringify(input.faqs.filter(([q, a]) => q.trim() && a.trim()).slice(0, 20)),
   ];
   if (id) {
     await db
       .prepare(
         `UPDATE products SET slug=?, title=?, summary=?, description=?, price_cents=?, compare_cents=?, category_id=?, sku=?,
          availability=?, featured=?, published=?, specs=?, option1_name=?, option2_name=?, price_min_cents=?, price_max_cents=?,
-         updated_at=datetime('now') WHERE id=?`,
+         kind=?, attrs=?, faqs=?, updated_at=datetime('now') WHERE id=?`,
       )
       .bind(...values, id)
       .run();
@@ -79,8 +84,8 @@ export async function upsertProduct(db: D1Database, input: ProductInput, id: num
     const r = await db
       .prepare(
         `INSERT INTO products (slug, title, summary, description, price_cents, compare_cents, category_id, sku, availability,
-         featured, published, specs, option1_name, option2_name, price_min_cents, price_max_cents)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         featured, published, specs, option1_name, option2_name, price_min_cents, price_max_cents, kind, attrs, faqs)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .bind(...values)
       .run();
@@ -124,3 +129,31 @@ export function parseSpecLines(text: string, sep: RegExp = /\n/): [string, strin
       return (i > 0 ? [l.slice(0, i).trim(), l.slice(i + 1).trim()] : [l, '']) as [string, string];
     });
 }
+
+const cleanAttrs = (a: Record<string, string>) =>
+  Object.fromEntries(Object.entries(a).map(([k, v]) => [k.slice(0, 40), String(v).trim().slice(0, 300)] as const).filter(([, v]) => v).slice(0, 40));
+
+/**
+ * Questions and answers from the admin's text box: blocks separated by an empty line, the first line
+ * the question and the rest the answer.
+ *   Is the price negotiable?
+ *   A little, for cash buyers.
+ */
+export function parseFaqText(text: string): [string, string][] {
+  return text
+    .replace(/\r/g, '')
+    .split(/\n\s*\n/)
+    .map((block) => block.split('\n').map((l) => l.trim()).filter(Boolean))
+    .filter((lines) => lines.length >= 2)
+    .map((lines) => [lines[0].replace(/^(q|s)[:.]\s*/i, '').slice(0, 300), lines.slice(1).join(' ').replace(/^(a|j)[:.]\s*/i, '').slice(0, 2000)] as [string, string])
+    .slice(0, 20);
+}
+export const faqText = (faqs: [string, string][]) => faqs.map(([q, a]) => `${q}\n${a}`).join('\n\n');
+export const parseFaqs = (json: string | null | undefined): [string, string][] => {
+  try {
+    const v = JSON.parse(json || '[]');
+    return Array.isArray(v) ? v.filter((x) => Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'string') : [];
+  } catch {
+    return [];
+  }
+};

@@ -2,6 +2,38 @@
 
 Template releases. Stores see their version on the admin Account page.
 
+## 1.7.0
+
+- Listing types: cars and vehicles, electronics, fashion, food, property, services, rentals and
+  general products. Each category has a type (and each listing can have its own); the type decides
+  the detail fields in the listing form (make, year, mileage and transmission for a car; processor,
+  RAM and storage for a laptop; bedrooms and tenure for property), with suggestions that also
+  recognise other wordings. Stores pick their usual type in Store settings → What you sell; it is set
+  from the word for their items (cars → vehicles).
+- Listing pages show key facts at the top and the details in Specifications, “per day”, “per month”
+  or “from” next to the price where the type has it, and a Questions and answers section. Cards show
+  the key facts too.
+- Category pages: an introduction (written in Admin → Categories) and filters by the type's details
+  (make, year, transmission, fuel; brand, RAM, storage…) with counts.
+- Search also finds listings by their details, specifications and questions (“automatic”, “16 GB”).
+- Listing form: Details, Questions buyers ask, and a Search readiness checklist.
+- Structured data rewritten: one schema.org graph per page with the listing as its type (`Car`,
+  `Service`, `Product`), its offer (availability, condition, unit price, rentals as leased), the
+  store as a local business with address, map position and opening hours, breadcrumbs, questions
+  (`FAQPage`), `WebSite` with a search action, and an `ItemList` on category pages.
+- New Admin → Search & AI page: business type, address, map position, opening hours (also shown on
+  the About page), the questions customers ask (About page), AI crawler choice (all, answers only,
+  none), Google and Bing verification codes, IndexNow, distance and area units, and an overview of
+  how many listings have summaries, details, photos and questions.
+- `/llms.txt` and `/p/<slug>.md` for AI assistants, `/feeds/products.xml` for Google Merchant Center,
+  IndexNow pings when listings change, and robots.txt following the AI choice.
+- CSV: new `type` and `details` columns.
+- Guide: new Search & AI article; the listing and category articles explain types.
+- Existing listings: specification lines that match a detail field of their type (“Year: 2019”)
+  become that field once, on the first visit after the update.
+- Database migration `0006` adds types, details, questions, filter values and category
+  introductions, and includes details, specifications and questions in search.
+
 ## 1.6.0
 
 - Admin tour: on their first login every store owner is taken through the admin step by step

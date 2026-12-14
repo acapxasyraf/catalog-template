@@ -768,6 +768,132 @@ async function makeImage(browser, svgUrl, size, file) {
     assert((await (await pub.request.get(BASE + '/')).text()).includes('>Just added<'), 'Reset puts the standard wording back');
   }
 
+  // ---------- Listing types, structured data, search engines and AI (1.7) ----------
+  log('\n# Listing types');
+  {
+    const pub = pub2;
+    const ld = async (url) => {
+      const html = await (await pub.request.get(BASE + url)).text();
+      const m = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+      return m ? JSON.parse(m[1])['@graph'] : [];
+    };
+    const ofType = (graph, type) => graph.find((n) => [].concat(n['@type']).includes(type));
+    // A category of cars, with an introduction.
+    await a.goto(BASE + '/admin/categories', { waitUntil: 'networkidle' });
+    await a.fill('.inline-form input[name=name]', 'Used cars');
+    await a.selectOption('.inline-form select[name=kind]', 'vehicle');
+    await Promise.all([a.waitForNavigation(), a.click('button:has-text("Add category")')]);
+    const row = a.locator('.cat-form', { has: a.locator('input[name=name][value="Used cars"]') });
+    assert((await row.locator('select[name=kind]').inputValue()) === 'vehicle', 'A new category can be a car category');
+    await row.locator('.cat-more summary').click();
+    await row.locator('textarea[name=description]').fill('Inspected recond and used cars.\n\nEvery car comes with a report.');
+    await Promise.all([a.waitForNavigation(), row.locator('button[type=submit]').first().click()]);
+    await shot(a, 'desktop', '26-admin-categories-types', { full: false });
+
+    // Two cars, typed the way owners write them.
+    const addCar = async (title, fields, faqs, price) => {
+      await a.goto(BASE + '/admin/products/new', { waitUntil: 'networkidle' });
+      await a.fill('input[name=title]', title);
+      await a.fill('input[name=summary]', `${title}, one careful owner, full service history.`);
+      await a.fill('input[name=price]', price);
+      await a.selectOption('select[name=category_id]', { label: 'Used cars' });
+      for (const [k, v] of Object.entries(fields)) await a.fill(`input[name=attr_vehicle_${k}]`, v);
+      if (faqs) await a.fill('textarea[name=faqs]', faqs);
+      await Promise.all([a.waitForNavigation(), a.click('.form-product .form-actions button[type=submit]')]);
+      return a.url().match(/products\/(\d+)/)[1];
+    };
+    await a.goto(BASE + '/admin/products/new', { waitUntil: 'networkidle' });
+    await a.selectOption('select[name=category_id]', { label: 'Used cars' });
+    assert(await a.isVisible('[data-kind-fields="vehicle"] input[name=attr_vehicle_mileage]'), 'Choosing a car category shows the car fields (mileage…)');
+    await a.fill('input[name=attr_vehicle_make]', 'Toyota');
+    await shot(a, 'desktop', '27-admin-listing-details', { full: false });
+    const car1 = await addCar('Toyota Vios 1.5 G', { make: 'Toyota', model: 'Vios', year: '2019', mileage: '45000', transmission: 'Auto', fuel: 'Petrol' },
+      'Is the price negotiable?\nA little, for cash buyers.\n\nCan I test drive it?\nYes, book a time on WhatsApp.', '62000');
+    const car2 = await addCar('Honda City Hybrid', { make: 'honda', year: '2021', mileage: '12,500', transmission: 'Manual', fuel: 'hybrid' }, '', '78000');
+    await a.goto(BASE + `/admin/products/${car1}`, { waitUntil: 'networkidle' });
+    assert((await a.inputValue('input[name=attr_vehicle_transmission]')) === 'Auto', 'Details keep the wording the owner typed');
+    assert((await a.textContent('.readiness')).includes('questions'), 'The form shows a search readiness checklist');
+
+    // The car's page: key facts, questions, and structured data search engines read.
+    await pub.goto(BASE + '/p/toyota-vios-1-5-g', { waitUntil: 'networkidle' });
+    const facts = await pub.textContent('.keyfacts');
+    assert(facts.includes('Automatic') && facts.includes('45,000 km') && facts.includes('2019'), `Key facts show in standard wording (${facts.replace(/\s+/g, ' ').trim()})`);
+    assert((await pub.locator('.product-faq details').count()) === 2, 'Questions and answers show on the page');
+    await shot(pub, 'desktop', '28-car-page');
+    const g = await ld('/p/toyota-vios-1-5-g');
+    const car = ofType(g, 'Car');
+    assert(car && car.vehicleTransmission === 'Automatic' && car.mileageFromOdometer?.unitCode === 'KMT' && car.mileageFromOdometer?.value === 45000 && car.brand?.name === 'Toyota',
+      'Structured data describes a Car: make, transmission, mileage in km');
+    assert(car.offers?.price === '62000.00' && car.offers?.seller?.['@id']?.endsWith('/#store'), 'Its offer has the price and the store as seller');
+    assert(ofType(g, 'FAQPage')?.mainEntity?.length === 2 && ofType(g, 'BreadcrumbList')?.itemListElement?.length === 4, 'Questions and breadcrumbs are in the structured data');
+    assert(!!(await pub.$('link[rel=alternate][type="text/markdown"]')), 'The page links to its Markdown version');
+    const md = await (await pub.request.get(BASE + '/p/toyota-vios-1-5-g.md')).text();
+    assert(md.startsWith('# Toyota Vios 1.5 G') && md.includes('- Transmission: Automatic') && md.includes('### Can I test drive it?'), 'Markdown version has the details and questions');
+
+    // The category page: introduction, detail filters, card facts.
+    await pub.goto(BASE + '/products?category=used-cars', { waitUntil: 'networkidle' });
+    assert((await pub.textContent('.listing-intro')).includes('Inspected recond'), 'The category page shows its introduction');
+    assert((await pub.locator('.card-facts').first().textContent()).match(/20(19|21)/), 'Cards show key facts');
+    const makes = await pub.$$eval('select[name=make] option', (o) => o.map((x) => x.textContent));
+    assert(makes.length === 3 && makes.includes('Honda (1)'), `Make filter offers both makes (${makes.join(', ')})`);
+    const trans = await pub.$$eval('select[name=transmission] option', (o) => o.map((x) => x.textContent));
+    assert(trans.includes('Automatic (1)') && trans.includes('Manual (1)'), `Transmission filter uses standard wording (${trans.join(', ')})`);
+    await pub.click('.filters > summary');
+    await shot(pub, 'desktop', '29-category-filters', { full: false });
+    const cg = await ld('/products?category=used-cars');
+    assert(ofType(cg, 'CollectionPage')?.mainEntity?.numberOfItems === 2, 'The category page lists its cars in structured data');
+    await pub.goto(BASE + '/products?category=used-cars&transmission=manual', { waitUntil: 'networkidle' });
+    assert((await pub.locator('.grid .card').count()) === 1 && (await pub.textContent('.grid')).includes('Honda City'), 'Filtering by transmission leaves the manual car');
+    await pub.goto(BASE + '/products?q=hybrid', { waitUntil: 'networkidle' });
+    assert((await pub.textContent('.grid')).includes('Honda City'), 'Search finds a listing by a detail ("hybrid")');
+
+    // Search & AI settings.
+    log('\n# Search & AI');
+    await a.goto(BASE + '/admin/seo', { waitUntil: 'networkidle' });
+    await a.fill('input[name=city]', 'Kota Bharu');
+    await a.fill('input[name=postcode]', '15000');
+    await a.fill('input[name=lat]', '6.1254');
+    await a.fill('input[name=lng]', '102.2381');
+    await a.selectOption('select[name=h_mo]', 'open');
+    await a.click('[data-hours-copy]');
+    await a.selectOption('select[name=h_su]', 'closed');
+    await a.fill('textarea[name=faq]', 'Do you deliver?\nYes, anywhere in Malaysia.\n\nCan I pay by card?\nYes.');
+    await a.check('input[name=ai][value=search]');
+    await Promise.all([a.waitForNavigation(), a.click('.form-settings button[type=submit]')]);
+    assert((await a.textContent('.alert')).includes('Search and AI settings saved'), 'Search & AI settings save');
+    await shot(a, 'desktop', '30-admin-search-ai');
+    const robots = await (await pub.request.get(BASE + '/robots.txt')).text();
+    assert(/User-agent: GPTBot[\s\S]*Disallow: \//.test(robots) && !robots.includes('OAI-SearchBot') && robots.includes('ai-train=no'), '"Answers only" blocks AI training crawlers, not AI search');
+    const ab = await ld('/about');
+    const store = ab.find((n) => n['@id']?.endsWith('/#store'));
+    assert(store?.address?.addressLocality === 'Kota Bharu' && store?.geo?.latitude === 6.1254 && store?.openingHoursSpecification?.[0]?.dayOfWeek?.length === 5, 'The store has address, map position and hours in structured data');
+    assert(ofType(ab, 'FAQPage')?.mainEntity?.length === 2, "The store's questions are in the about page's structured data");
+    await pub.goto(BASE + '/about', { waitUntil: 'networkidle' });
+    assert((await pub.locator('table.hours tr').count()) === 6 && (await pub.locator('.about-faq details').count()) === 2, 'About page shows opening hours and questions');
+    const home = await ld('/');
+    assert(ofType(home, 'WebSite')?.potentialAction?.target?.urlTemplate?.includes('/products?q='), 'Home page tells search engines how to search the store');
+    const llms = await (await pub.request.get(BASE + '/llms.txt')).text();
+    assert(llms.startsWith('# Teak & Tide') && llms.includes('/p/toyota-vios-1-5-g.md') && llms.includes('### Do you deliver?'), 'llms.txt summarises the store, its listings and questions');
+    const feed = await pub.request.get(BASE + '/feeds/products.xml');
+    assert(feed.ok() && (await feed.text()).includes('<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">'), 'Product feed is served');
+    await a.check('input[name=ai][value=none]');
+    await Promise.all([a.waitForNavigation(), a.click('.form-settings button[type=submit]')]);
+    assert((await pub.request.get(BASE + '/llms.txt')).status() === 404 && (await (await pub.request.get(BASE + '/robots.txt')).text()).includes('User-agent: OAI-SearchBot'), '"Block AI" blocks AI search too and hides llms.txt');
+    await a.check('input[name=ai][value=all]');
+    await Promise.all([a.waitForNavigation(), a.click('.form-settings button[type=submit]')]);
+
+    // Clean up: remove the cars and their category.
+    for (const id of [car1, car2]) {
+      await a.goto(BASE + `/admin/products/${id}`, { waitUntil: 'networkidle' });
+      a.once('dialog', (d) => d.accept());
+      await Promise.all([a.waitForNavigation(), a.click('.danger-zone button')]);
+    }
+    await a.goto(BASE + '/admin/categories', { waitUntil: 'networkidle' });
+    a.once('dialog', (d) => d.accept());
+    await Promise.all([a.waitForNavigation(), a.locator('.cat-form', { has: a.locator('input[name=name][value="Used cars"]') }).locator('button.danger').click()]);
+    assert(!(await a.textContent('.cat-list')).includes('Used cars'), 'Test cars and their category removed');
+  }
+
   // ---------- Admin (mobile) ----------
   log('\n# Visits and the hub');
   {

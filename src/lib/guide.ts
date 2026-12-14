@@ -192,7 +192,8 @@ export const ARTICLES: Article[] = [
         { en: 'Write the name and a short summary. The summary shows under the name and in search results.', ms: 'Tulis nama dan ringkasan pendek. Ringkasan dipaparkan di bawah nama dan dalam hasil carian.' },
         { en: 'Enter the price. Leave it empty to show “price on request”. “Was” shows an old price crossed out.', ms: 'Masukkan harga. Biarkan kosong untuk memaparkan “harga atas permintaan”. “Harga asal” memaparkan harga lama yang dipotong.' },
         { en: 'Add photos. The first photo is the main one; tap Main photo on another to change it.', ms: 'Tambah foto. Foto pertama ialah foto utama; tekan Foto utama pada foto lain untuk menukarnya.' },
-        { en: 'Add specifications, one per line, written as “Label: value” (for example “Mileage: 45,000 km”).', ms: 'Tambah spesifikasi, satu setiap baris, ditulis sebagai “Label: nilai” (contohnya “Perbatuan: 45,000 km”).' },
+        { en: 'Fill in the Details: the fields follow the type of listing (make, year and mileage for a car; processor and RAM for a laptop). Anything else goes in Other specifications, one per line, written as “Label: value”.', ms: 'Isi Butiran: medannya mengikut jenis senarai (buatan, tahun dan jarak perjalanan untuk kereta; pemproses dan RAM untuk komputer riba). Apa-apa yang lain masuk dalam Spesifikasi lain, satu setiap baris, ditulis sebagai “Label: nilai”.' },
+        { en: 'Add the questions buyers ask, with your answers. They show on the {one} and help people find you through Google and AI assistants.', ms: 'Tambah soalan yang pembeli tanya, berserta jawapan anda. Ia dipaparkan pada {one} dan membantu orang menemui anda melalui Google dan pembantu AI.' },
         { en: 'Tick Show in store when it is ready, and Feature on home page to put it at the top. Then save.', ms: 'Tandakan Papar di kedai apabila ia sudah sedia, dan Tonjolkan di halaman utama untuk meletakkannya di atas. Kemudian simpan.' },
       ] },
       { p: { en: 'To list something similar, open a {one} and tap Duplicate. You get a hidden copy with the same details and photos; change what differs, then show it.', ms: 'Untuk menyenaraikan sesuatu yang serupa, buka {one} dan tekan Salin. Anda mendapat salinan tersembunyi dengan butiran dan foto yang sama; ubah apa yang berbeza, kemudian paparkannya.' } },
@@ -296,6 +297,24 @@ export const ARTICLES: Article[] = [
     summary: { en: 'Group your {many} so customers find them faster.', ms: 'Kumpulkan {many} anda supaya pelanggan lebih cepat menemuinya.' },
     body: [
       { p: { en: 'Add categories in Categories, then choose one in each {one}’s form. Categories appear as buttons on the store’s listing page. Lower order numbers come first. Deleting a category keeps its {many}.', ms: 'Tambah kategori dalam Kategori, kemudian pilih satu dalam borang setiap {one}. Kategori dipaparkan sebagai butang di halaman senarai kedai. Nombor susunan yang lebih kecil dipaparkan dahulu. Memadam kategori tidak memadam {many} di dalamnya.' } },
+      { p: { en: 'Each category has a type: cars, electronics, fashion, food, property, services, rentals or general products. The type decides the detail fields of its {many}, the filters customers get on its page (make, year, transmission for cars) and how search engines read them. “Usual type” follows Store settings → What you sell, so a store that sells one kind of thing needs to set nothing.', ms: 'Setiap kategori ada jenis: kereta, elektronik, fesyen, makanan, hartanah, perkhidmatan, sewaan atau produk umum. Jenis itu menentukan butiran {many} di dalamnya, penapis yang pelanggan dapat di halamannya (buatan, tahun, transmisi untuk kereta) dan cara enjin carian membacanya. “Jenis biasa” mengikut Tetapan kedai → Apa yang anda jual, jadi kedai yang menjual satu jenis barang tidak perlu menetapkan apa-apa.' } },
+      { tip: { en: 'Write a short introduction for each category (open “Add an introduction”). It shows at the top of the category page and is often what Google shows under its link.', ms: 'Tulis pengenalan pendek untuk setiap kategori (buka “Tambah pengenalan”). Ia dipaparkan di atas halaman kategori dan selalunya itulah yang Google paparkan di bawah pautannya.' } },
+    ],
+  },
+  {
+    id: 'seo',
+    title: { en: 'Search & AI', ms: 'Carian & AI' },
+    summary: { en: 'Being found on Google, Bing, Google Maps and AI assistants such as ChatGPT.', ms: 'Ditemui di Google, Bing, Google Maps dan pembantu AI seperti ChatGPT.' },
+    body: [
+      { p: { en: 'Your store already tells search engines and AI assistants the price, availability and details of every {one}, in the standard format they read. Search & AI adds the business itself: where you are, when you open, and the questions customers ask.', ms: 'Kedai anda sudah memberitahu enjin carian dan pembantu AI harga, ketersediaan dan butiran setiap {one}, dalam format standard yang mereka baca. Carian & AI menambah maklumat perniagaan itu sendiri: di mana anda berada, bila anda dibuka, dan soalan yang pelanggan tanya.' } },
+      { steps: [
+        { en: 'Fill in your address with town, state and postcode, and your opening hours for each day.', ms: 'Isi alamat anda dengan bandar, negeri dan poskod, dan waktu operasi setiap hari.' },
+        { en: 'Write the questions customers often ask, each with its answer: delivery, payment, warranty, viewing.', ms: 'Tulis soalan yang selalu pelanggan tanya, setiap satu dengan jawapannya: penghantaran, bayaran, waranti, tinjauan.' },
+        { en: 'Choose whether AI assistants may use your pages. “Allow all” gets you found most.', ms: 'Pilih sama ada pembantu AI boleh menggunakan halaman anda. “Benarkan semua” paling mudah ditemui.' },
+        { en: 'Add your store to Google Search Console and Bing Webmaster Tools, paste their verification codes, then give them your sitemap address from the same page.', ms: 'Tambah kedai anda ke Google Search Console dan Bing Webmaster Tools, tampal kod pengesahan mereka, kemudian berikan alamat peta laman anda dari halaman yang sama.' },
+      ] },
+      { p: { en: 'For each {one}, the Search readiness box in its form shows what is missing. A clear summary, the detail fields, three or more photos and a few questions and answers make the biggest difference.', ms: 'Untuk setiap {one}, kotak Kesediaan carian dalam borangnya menunjukkan apa yang tiada. Ringkasan yang jelas, butiran, tiga foto atau lebih dan beberapa soalan dan jawapan memberi kesan paling besar.' } },
+      { tip: { en: 'For Google Maps, also claim your free Google Business Profile with the same name, address and phone number as here.', ms: 'Untuk Google Maps, tuntut juga Profil Perniagaan Google percuma anda dengan nama, alamat dan nombor telefon yang sama seperti di sini.' } },
     ],
   },
   {
@@ -325,5 +344,5 @@ export const ARTICLES: Article[] = [
 /** The article the Help link on each admin page opens. */
 export const HELP_FOR: Record<string, string> = {
   dashboard: 'visits', products: 'listings', enquiries: 'enquiries', categories: 'categories', settings: 'settings',
-  appearance: 'appearance', texts: 'texts', usage: 'usage', account: 'account', guide: 'start',
+  appearance: 'appearance', texts: 'texts', usage: 'usage', account: 'account', guide: 'start', seo: 'seo',
 };

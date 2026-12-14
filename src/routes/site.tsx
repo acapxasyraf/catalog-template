@@ -1,13 +1,16 @@
 import { Hono } from 'hono';
 import { placeholderSvg } from '../lib/placeholder';
 import {
-  categoryCounts, correctQuery, featuredProducts, getProductBySlug, listCategories, listProducts, newestProducts,
+  categoryCounts, correctQuery, facetCounts, featuredProducts, getProductBySlug, listCategories, listProducts, newestProducts,
   productImages, productVariants, relatedProducts,
 } from '../lib/products';
-import type { AppEnv } from '../lib/types';
+import type { AppEnv, ProductRow } from '../lib/types';
 import { clampInt, mediaUrl, parseMoney } from '../lib/util';
 import { words } from '../lib/wording';
 import { tr } from '../lib/i18n';
+import { kindOf } from '../lib/kinds';
+import { ensureListingsCurrent } from '../lib/listings';
+import { llmsTxt, merchantFeed, productMarkdown, robotsTxt } from '../lib/aiseo';
 import { AboutPage, MessagePage } from '../views/site/about';
 import { HomePage } from '../views/site/home';
 import { ProductPage } from '../views/site/product';
@@ -39,9 +42,18 @@ site.get('/products', async (c) => {
   const minCents = parseMoney(c.req.query('min'));
   const maxCents = parseMoney(c.req.query('max'));
   const inStock = c.req.query('stock') === '1';
+  await ensureListingsCurrent(db, s);
+  // Detail filters of the type shown: the category's, else the store's usual type ("?make=toyota&year=2021").
+  const kind = kindOf({ kind: '', category_kind: category?.kind }, s.defaultKind);
+  const facetFields = kind.fields.filter((f) => f.facet);
+  const facets: Record<string, string> = {};
+  for (const f of facetFields) {
+    const v = (c.req.query(f.key) ?? '').trim().toLowerCase().slice(0, 60);
+    if (v) facets[f.key] = v;
+  }
   const pageSize = clampInt(c.env.PAGE_SIZE, 6, 96, 24);
   const page = clampInt(c.req.query('page'), 1, 10_000, 1);
-  const opts = { q, categoryId: category?.id, sort: c.req.query('sort'), page, pageSize, minCents, maxCents, inStock };
+  const opts = { q, categoryId: category?.id, sort: c.req.query('sort'), page, pageSize, minCents, maxCents, inStock, facets };
   let result = await listProducts(db, opts);
 
   // Nothing found: try correcting typos ("vaze" -> "vase") and say so.
@@ -61,14 +73,30 @@ site.get('/products', async (c) => {
     url.searchParams.set('page', String(result.pages));
     return c.redirect(url.pathname + url.search);
   }
-  const counts = await categoryCounts(db, { ...opts, q });
+  const [counts, facetValues] = await Promise.all([categoryCounts(db, { ...opts, q }), facetCounts(db, { ...opts, q }, facetFields.map((f) => f.key))]);
   return c.html(
     <ProductsPage
       s={s} url={url} q={q} correctedFrom={correctedFrom} category={category} categories={categories} counts={counts}
-      filters={{ min: c.req.query('min') ?? '', max: c.req.query('max') ?? '', inStock }}
+      filters={{ min: c.req.query('min') ?? '', max: c.req.query('max') ?? '', inStock, facets }}
+      kind={kind} facetValues={facetValues}
       result={result} focus={c.req.query('focus') === 'search'}
     />,
   );
+});
+
+// Each listing as Markdown, for AI assistants (linked from the page with rel="alternate").
+site.get('/p/:file{.+\\.md}', async (c) => {
+  const s = c.get('settings');
+  if (s.seo.ai === 'none') return c.notFound();
+  const p = await getProductBySlug(c.env.DB, c.req.param('file').replace(/\.md$/, ''));
+  if (!p) return c.notFound();
+  const variants = await productVariants(c.env.DB, p.id);
+  const origin = new URL(c.req.url).origin;
+  return c.body(productMarkdown(s, p, variants, `${origin}${s.ui?.base ?? ''}/p/${p.slug}`), 200, {
+    'Content-Type': 'text/markdown; charset=utf-8',
+    'Cache-Control': 'public, max-age=600',
+    'X-Robots-Tag': 'noindex',
+  });
 });
 
 site.get('/p/:slug', async (c) => {
@@ -167,9 +195,37 @@ const xml = (body: string) =>
   new Response(`<?xml version="1.0" encoding="UTF-8"?>\n${body}`, { headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600' } });
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-site.get('/robots.txt', (c) => {
-  const origin = new URL(c.req.url).origin;
-  return c.text(`User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\n\nSitemap: ${origin}/sitemap.xml\n`, 200, { 'Cache-Control': 'public, max-age=86400' });
+site.get('/robots.txt', (c) => c.text(robotsTxt(c.get('settings'), new URL(c.req.url).origin), 200, { 'Cache-Control': 'public, max-age=3600' }));
+
+// A summary of the store for AI assistants (https://llmstxt.org).
+site.get('/llms.txt', async (c) => {
+  const s = c.get('settings');
+  if (s.seo.ai === 'none') return c.notFound();
+  const db = c.env.DB;
+  const [categories, list] = await Promise.all([listCategories(db), listProducts(db, { page: 1, pageSize: 200, sort: 'newest' })]);
+  return c.body(llmsTxt(s, new URL(c.req.url).origin, categories, list.items, list.total), 200, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Cache-Control': 'public, max-age=3600',
+    'X-Robots-Tag': 'noindex',
+  });
+});
+
+// Google Merchant Center feed (free listings in Google Shopping), physical products with a price and a photo.
+site.get('/feeds/products.xml', async (c) => {
+  const s = c.get('settings');
+  const { results } = await c.env.DB.prepare(
+    `SELECT p.*, c.name AS category_name, c.kind AS category_kind,
+       (SELECT group_concat(key, char(10)) FROM (SELECT key FROM product_images i WHERE i.product_id = p.id ORDER BY i.sort, i.id LIMIT 10)) AS images
+     FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE p.published = 1 ORDER BY p.id LIMIT 5000`,
+  ).all<ProductRow & { images: string }>();
+  return new Response(merchantFeed(s, new URL(c.req.url).origin, results), { headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600' } });
+});
+
+// IndexNow ownership check: the key file at the site root.
+site.get('/:file{[a-f0-9]{32}\\.txt}', (c) => {
+  const key = c.get('settings').seo.indexNowKey;
+  if (!key || c.req.param('file') !== `${key}.txt`) return c.notFound();
+  return c.text(key, 200, { 'Cache-Control': 'public, max-age=86400' });
 });
 
 site.get('/sitemap.xml', async (c) => {

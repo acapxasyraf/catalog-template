@@ -1,7 +1,10 @@
 import { raw } from 'hono/html';
 import type { ProductImage, ProductRow, Settings, Variant } from '../../lib/types';
 import { contactLinks, formatPrice, mediaUrl, parseSpecs, shareImage } from '../../lib/util';
-import { href, tr } from '../../lib/i18n';
+import { href, tr, ui } from '../../lib/i18n';
+import { facts, kindById, kindOf, parseAttrs, priceUnit, splitSpecs, type UnitPrefs } from '../../lib/kinds';
+import { parseFaqs } from '../../lib/save';
+import { breadcrumbNode, factsSentence, faqNode, jsonLd, productNode, storeNode } from '../../lib/structured';
 import { availabilityLabel, words } from '../../lib/wording';
 import { IconPin, IconShare, contactIcon } from '../icons';
 import { Paragraphs, ProductCard } from './components';
@@ -53,23 +56,29 @@ export function ProductPage({ s, p, images, variants, selectedId, related, url }
   };
   const current = view(selected);
   const links = contactLinks(s, { title: selected ? `${p.title} (${variantLabel(selected)})` : p.title, price: current.price, url: current.url });
-  const specs = parseSpecs(p.specs);
+  const lang = ui(s).lang;
+  const kind = kindOf(p, s.defaultKind);
+  const units: UnitPrefs = { distanceUnit: s.seo.distanceUnit, areaUnit: s.seo.areaUnit };
+  const split = splitSpecs(kind, parseAttrs(p.attrs), parseSpecs(p.specs));
+  const keyFacts = facts(kind, split.attrs, lang, units, s.locale, true);
+  const allFacts = facts(kind, split.attrs, lang, units, s.locale);
+  const specs: [string, string][] = [...allFacts.map((f): [string, string] => [f.label, f.value]), ...split.specs];
+  const unit = priceUnit(kind, split.attrs, lang);
+  const faqs = parseFaqs(p.faqs);
+  const description = p.summary || factsSentence(keyFacts);
   const o1Values = unique(variants.map((v) => v.option1));
   const o2Values = unique(variants.map((v) => v.option2));
-  const priced = variants.map((v) => v.price_cents ?? p.price_cents).filter((n): n is number => n !== null);
-  const offer =
-    priced.length > 1 && Math.min(...priced) !== Math.max(...priced)
-      ? { '@type': 'AggregateOffer', priceCurrency: s.currency, lowPrice: (Math.min(...priced) / 100).toFixed(2), highPrice: (Math.max(...priced) / 100).toFixed(2), offerCount: variants.length }
-      : p.price_cents !== null || priced.length
-        ? { '@type': 'Offer', priceCurrency: s.currency, price: ((priced[0] ?? p.price_cents!) / 100).toFixed(2), availability: p.availability === 'out_of_stock' ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock' }
-        : undefined;
-  const jsonld = { '@context': 'https://schema.org', '@type': 'Product', name: p.title, description: p.summary, sku: p.sku || undefined, image: imgs.map((i) => origin + mediaUrl(i.key)), offers: offer };
+  const crumbs: [string, string][] = [[s.storeName, `${origin}${h('/')}`], [t('All {many}', w), `${origin}${h('/products')}`]];
+  if (p.category_slug) crumbs.push([p.category_name ?? '', `${origin}${h(`/products?category=${p.category_slug}`)}`]);
+  crumbs.push([p.title, pageUrl]);
+  const listing = productNode({ s, p, images: imgs, variants, kind, attrs: split.attrs, url: pageUrl, origin });
   const minCents = p.price_min_cents ?? p.price_cents;
   const head = (
     <>
       {minCents !== null && <meta property="product:price:amount" content={(minCents / 100).toFixed(2)} />}
       {minCents !== null && <meta property="product:price:currency" content={s.currency} />}
-      {raw(`<script type="application/ld+json">${JSON.stringify(jsonld).replace(/</g, '\\u003c')}</script>`)}
+      {s.seo.ai !== 'none' && <link rel="alternate" type="text/markdown" href={`${pageUrl.split('?')[0]}.md`} />}
+      {jsonLd([listing, breadcrumbNode(crumbs), faqNode(faqs, pageUrl, `${pageUrl}#listing`), storeNode(s, origin, kindById(s.defaultKind))])}
     </>
   );
 
@@ -101,7 +110,7 @@ export function ProductPage({ s, p, images, variants, selectedId, related, url }
   );
 
   return (
-    <Layout s={s} nav="product" title={p.title} description={p.summary} image={shareImage(origin, s, imgs[0].key)} canonical={url} ogType="product" head={head}>
+    <Layout s={s} nav="product" title={p.title} description={description} image={shareImage(origin, s, imgs[0].key)} canonical={url} ogType="product" head={head}>
       <article class="product" data-product-id={p.id} data-variant-id={selected?.id ?? ''}>
         <nav class="crumbs" aria-label={t('Breadcrumb')}>
           <a href={h('/products')}>{t('All {many}', w)}</a>
@@ -137,11 +146,20 @@ export function ProductPage({ s, p, images, variants, selectedId, related, url }
             <h1 class="product-title">{p.title}</h1>
             <div class="product-price">
               <span class="price">
+                {unit.before && <span class="price-unit" hidden={current.ask}>{unit.before}</span>}
                 <span class={current.ask ? 'price-ask' : ''} data-v="price">{current.price}</span>
+                {unit.after && <span class="price-unit" hidden={current.ask}>{unit.after}</span>}
                 <s class="price-was" data-v="compare" hidden={!current.compare}>{current.compare}</s>
               </span>
               <span class={`stock stock-${current.avail}`} data-v="stock">{current.availLabel}</span>
             </div>
+            {keyFacts.length > 0 && (
+              <ul class="keyfacts" aria-label={t('Key facts')}>
+                {keyFacts.map((f) => (
+                  <li data-fact={f.key}><span class="keyfacts-label">{f.label}</span> <strong>{f.value}</strong></li>
+                ))}
+              </ul>
+            )}
             {p.summary && <p class="product-summary">{p.summary}</p>}
 
             {selected && (
@@ -214,6 +232,20 @@ export function ProductPage({ s, p, images, variants, selectedId, related, url }
             <a class="link" href={h('/about')}>{t('About the seller')}</a>
           </aside>
         </div>
+
+        {faqs.length > 0 && (
+          <section class="section product-faq" id="questions" aria-labelledby="faq-h">
+            <h2 id="faq-h">{t('Questions and answers')}</h2>
+            <div class="faq">
+              {faqs.map(([q, a], i) => (
+                <details open={i === 0}>
+                  <summary>{q}</summary>
+                  <Paragraphs text={a} />
+                </details>
+              ))}
+            </div>
+          </section>
+        )}
 
         {related.length > 0 && (
           <section class="section related">

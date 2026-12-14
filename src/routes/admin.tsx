@@ -1,5 +1,9 @@
 import { Hono, type Context } from 'hono';
-import { createSession, currentUser, destroySession, hashPassword, requireAdmin, sameOrigin, verifyPassword } from '../lib/auth';
+import { createSession, currentUser, destroySession, hashPassword, requireAdmin, sameOrigin, sha256, verifyPassword } from '../lib/auth';
+import { logActivity, recentActivity, type Actor } from '../lib/activity';
+import { visitStats } from '../lib/visits';
+import { notifyHub, storeOrigin } from './hub';
+import { ForgotPage, ResetPage } from '../views/admin/access';
 import { COLUMNS, exportRow, parseCsv, planImport, toCsv, type PlannedRow } from '../lib/csv';
 import { enquiryStats, exportInbox, listInbox, markAllDone, productEnquiryStats, unreadCount, updateEnquiry, type InboxFilters } from '../lib/enquiries';
 import { defaultText, isLang, tr } from '../lib/i18n';
@@ -56,6 +60,8 @@ function notice(c: C) {
     case 'checked': return t('Usage checked.');
     case 'look': return t('Appearance saved. Your store now looks like the preview.');
     case 'texts': return t('Texts saved.');
+    case 'support_on': return t('Support access is on.');
+    case 'support_off': return t('Support access is off. The hub can no longer sign in to this admin.');
     default: return undefined;
   }
 }
@@ -101,7 +107,8 @@ admin.post('/setup', async (c) => {
   if (!email.includes('@') || password.length < 8) {
     return c.html(<AuthPage s={s} mode="setup" setup={mode} error={tr(s)("Enter a valid email and a password of at least 8 characters.")} />, 400);
   }
-  const res = await c.env.DB.prepare('INSERT INTO admin_users (email, password_hash) VALUES (?, ?)').bind(email, await hashPassword(password)).run();
+  const res = await c.env.DB.prepare("INSERT INTO admin_users (email, password_hash, last_login_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))").bind(email, await hashPassword(password)).run();
+  await logActivity(c.env.DB, 'owner', 'setup').run();
   await createSession(c, res.meta.last_row_id as number);
   return c.redirect('/admin/settings?n=welcome');
 });
@@ -119,7 +126,11 @@ admin.post('/login', async (c) => {
   if (!user || !ok) {
     return c.html(<AuthPage s={c.get('settings')} mode="login" error={tr(c.get('settings'))("That email and password do not match. Check both and try again.")} next={String(body.next ?? '')} />, 401);
   }
-  await c.env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(Math.floor(Date.now() / 1000)).run();
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(Math.floor(Date.now() / 1000)),
+    c.env.DB.prepare("UPDATE admin_users SET last_login_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?").bind(user.id),
+    logActivity(c.env.DB, 'owner', 'login'),
+  ]);
   await createSession(c, user.id);
   const next = String(body.next ?? '');
   return c.redirect(next.startsWith('/admin') && !next.startsWith('//') ? next : '/admin');
@@ -129,8 +140,110 @@ admin.post('/logout', async (c) => {
   return c.redirect('/admin/login');
 });
 
+/* ------------------------------------------------------------------ */
+/* Forgotten password and support sign-in (template 1.5)               */
+/* ------------------------------------------------------------------ */
+
+/** Owners ask here; the person who looks after the store answers from the hub with a one-time link. */
+admin.get('/forgot', (c) => c.html(<ForgotPage s={c.get('settings')} connected={!!(c.env.HUB_URL && c.env.HUB_SECRET)} />));
+admin.post('/forgot', async (c) => {
+  const db = c.env.DB;
+  const s = c.get('settings');
+  const connected = !!(c.env.HUB_URL && c.env.HUB_SECRET);
+  if (!connected) return c.html(<ForgotPage s={s} connected={false} />, 400);
+  const body = await c.req.parseBody();
+  const email = String(body.email ?? '').trim().toLowerCase().slice(0, 120);
+  // At most five open requests a day, so the form cannot be used to flood the hub.
+  const open = await db.prepare("SELECT COUNT(*) AS n FROM reset_requests WHERE at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 day')").first<{ n: number }>();
+  if ((open?.n ?? 0) < 5) {
+    await db.batch([db.prepare('INSERT INTO reset_requests (email) VALUES (?)').bind(email), logActivity(db, 'owner', 'reset_requested', email)]);
+    c.executionCtx.waitUntil(notifyHub(c.env, storeOrigin(c), 'reset_requested'));
+  }
+  return c.html(<ForgotPage s={s} connected sent />);
+});
+
+type LinkRow = { id: string; user_id: number; kind: string; created_by: string; email: string };
+async function readLink(db: D1Database, token: string, kind: 'reset' | 'support') {
+  if (!/^[A-Za-z0-9_-]{20,}$/.test(token)) return null;
+  return db
+    .prepare('SELECT t.id, t.user_id, t.kind, t.created_by, u.email FROM login_tokens t JOIN admin_users u ON u.id = t.user_id WHERE t.id = ? AND t.kind = ? AND t.expires_at > ?')
+    .bind(await sha256(token), kind, Math.floor(Date.now() / 1000))
+    .first<LinkRow>();
+}
+
+admin.get('/reset', async (c) => {
+  const token = c.req.query('token') ?? '';
+  const link = await readLink(c.env.DB, token, 'reset');
+  return c.html(<ResetPage s={c.get('settings')} token={token} email={link?.email} />, link ? 200 : 410);
+});
+admin.post('/reset', async (c) => {
+  const db = c.env.DB;
+  const s = c.get('settings');
+  const body = await c.req.parseBody();
+  const token = String(body.token ?? '');
+  const link = await readLink(db, token, 'reset');
+  if (!link) return c.html(<ResetPage s={s} token={token} />, 410);
+  const pw = String(body.password ?? '');
+  if (pw.length < 8) return c.html(<ResetPage s={s} token={token} email={link.email} error={tr(s)('Choose a new password of at least 8 characters.')} />, 400);
+  await db.batch([
+    db.prepare('UPDATE admin_users SET password_hash = ?, last_login_at = strftime(\'%Y-%m-%dT%H:%M:%SZ\', \'now\') WHERE id = ?').bind(await hashPassword(pw), link.user_id),
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(link.user_id),
+    db.prepare("DELETE FROM login_tokens WHERE user_id = ? AND kind = 'reset'").bind(link.user_id),
+    db.prepare("UPDATE reset_requests SET status = 'done' WHERE status = 'open'"),
+    logActivity(db, 'owner', 'password_reset'),
+  ]);
+  await createSession(c, link.user_id);
+  return c.redirect('/admin?n=password');
+});
+
+/** The hub's one-time sign-in link. Works once, for ten minutes, and only while the owner allows support access. */
+admin.get('/support', async (c) => {
+  const db = c.env.DB;
+  const s = c.get('settings');
+  const link = await readLink(db, c.req.query('token') ?? '', 'support');
+  if (!link || !s.supportAccess) {
+    return c.html(<AuthPage s={s} mode="login" error={tr(s)('This support link has expired or was already used, or support access is off. Open the admin from the hub again.')} />, 410);
+  }
+  const by = link.created_by || 'support';
+  await db.batch([db.prepare('DELETE FROM login_tokens WHERE id = ?').bind(link.id), logActivity(db, 'support', 'support_login', by)]);
+  await createSession(c, link.user_id, by);
+  return c.redirect('/admin');
+});
+
 // Everything below requires a session.
 admin.use('*', requireAdmin);
+
+/** Owner and support changes go into the activity log, read from the notice each save redirects with. */
+const LOGGED: Record<string, string> = {
+  created: 'listing_created', saved: 'listing_updated', deleted: 'listing_deleted', duplicated: 'listing_duplicated',
+  bulk: 'bulk', bulk_deleted: 'bulk', cat_added: 'categories', cat_saved: 'categories', cat_deleted: 'categories',
+  settings: 'settings', look: 'appearance', texts: 'texts', password: 'password_changed', guard: 'usage_guard',
+  support_on: 'support_access', support_off: 'support_access',
+};
+admin.use('*', async (c, next) => {
+  const del = c.req.method === 'POST' ? c.req.path.match(/^\/admin\/products\/(\d+)\/delete$/) : null;
+  const deleted = del ? await c.env.DB.prepare('SELECT title FROM products WHERE id = ?').bind(Number(del[1])).first<{ title: string }>() : null;
+  await next();
+  if (c.req.method !== 'POST' || c.res.status !== 302) return;
+  const to = new URL(c.res.headers.get('location') ?? '/', 'http://x');
+  const n = to.searchParams.get('n') ?? '';
+  const action = LOGGED[n];
+  if (!action || (n === 'saved' && !/^\/admin\/products\/\d+$/.test(c.req.path))) return;
+  const user = c.get('user');
+  const form = c.req.header('content-type')?.includes('form') ? await c.req.parseBody().catch(() => ({}) as Record<string, unknown>) : {};
+  const first = (k: string) => { const v = (form as Record<string, unknown>)[k]; return String(Array.isArray(v) ? v[0] ?? '' : v ?? ''); };
+  let detail = '';
+  if (n === 'created' || n === 'saved') detail = first('title');
+  else if (n === 'deleted') detail = deleted?.title ?? '';
+  else if (n === 'duplicated') detail = (await c.env.DB.prepare('SELECT title FROM products WHERE id = ?').bind(Number(to.pathname.split('/').pop())).first<{ title: string }>())?.title ?? '';
+  else if (n === 'bulk' || n === 'bulk_deleted') detail = `${first('action')} · ${to.searchParams.get('count') ?? ''}`;
+  else if (n.startsWith('cat_')) detail = `${n.slice(4)}${first('name') ? ` · ${first('name')}` : ''}`;
+  else if (n === 'guard') detail = s_on(c.get('settings').usageGuard);
+  else if (n.startsWith('support_')) detail = n === 'support_on' ? 'on' : 'off';
+  const actor: Actor = user.support ? 'support' : 'owner';
+  await logActivity(c.env.DB, actor, action, user.support ? `${detail}${detail ? ' · ' : ''}${user.support}` : detail).run();
+});
+const s_on = (on: boolean) => (on ? 'on' : 'off');
 
 // Every admin page shows the usage warning and the new-enquiry count: one batched read.
 admin.use('*', async (c, next) => {
@@ -141,7 +254,7 @@ admin.use('*', async (c, next) => {
   ]);
   let usage: UsageSnapshot | null = null;
   try { usage = usageRow.results[0] ? JSON.parse((usageRow.results[0] as { value: string }).value) : null; } catch { /* re-measured below */ }
-  c.get('settings').admin = { usage, unread: (unread.results[0] as { n: number }).n };
+  c.get('settings').admin = { usage, unread: (unread.results[0] as { n: number }).n, support: c.get('user').support };
   // The daily cron keeps this fresh; this covers stores deployed without it.
   if (isStale(usage)) c.executionCtx.waitUntil(refreshUsage(c.env).catch((e) => console.error('usage check failed', e)));
   await next();
@@ -174,7 +287,8 @@ admin.get('/', async (c) => {
     listProducts(db, { page: 1, pageSize: 5, includeUnpublished: true, sort: 'updated' }),
     enquiryStats(db, 30),
   ]);
-  return c.html(<Dashboard s={c.get('settings')} stats={stats!} recent={recent.items} enquiries={enquiries} notice={notice(c)} />);
+  const visits = await visitStats(db, 30);
+  return c.html(<Dashboard s={c.get('settings')} stats={stats!} recent={recent.items} enquiries={enquiries} visits={visits} notice={notice(c)} />);
 });
 
 /* ------------------------------------------------------------------ */
@@ -442,7 +556,11 @@ admin.post('/import/apply', async (c) => {
     }
   }
   const next = offset + processed;
-  if (next >= total) await c.env.MEDIA.delete(`imports/${token}.csv`);
+  if (next >= total) {
+    await c.env.MEDIA.delete(`imports/${token}.csv`);
+    const user = c.get('user');
+    await logActivity(db, user.support ? 'support' : 'owner', 'import', `${total} rows${user.support ? ` · ${user.support}` : ''}`).run();
+  }
   return c.json({ ...out, next: next >= total ? null : next, done: Math.min(next, total), total });
 });
 
@@ -884,22 +1002,33 @@ admin.post('/texts/reset', async (c) => {
   return c.redirect('/admin/texts?n=texts');
 });
 
-admin.get('/account', (c) => c.html(<AccountPage s={c.get('settings')} email={c.get('user').email} notice={notice(c)} />));
+const accountPage = async (c: C, extra: { notice?: string; error?: string } = {}) =>
+  <AccountPage s={c.get('settings')} email={c.get('user').email} activity={await recentActivity(c.env.DB, 25)} hub={!!(c.env.HUB_URL && c.env.HUB_SECRET)} {...extra} />;
+admin.get('/account', async (c) => c.html(await accountPage(c, { notice: notice(c) })));
+admin.post('/account/support', async (c) => {
+  const body = await c.req.parseBody();
+  const s = c.get('settings');
+  const on = !!body.supportAccess;
+  await saveSettings(c.env.DB, { ...s, supportAccess: on });
+  // Turning it off also ends any support session that is signed in now.
+  if (!on) await c.env.DB.batch([c.env.DB.prepare("DELETE FROM sessions WHERE support <> ''"), c.env.DB.prepare("DELETE FROM login_tokens WHERE kind = 'support'")]);
+  return c.redirect(`/admin/account?n=support_${on ? 'on' : 'off'}`);
+});
 admin.post('/account', async (c) => {
   const body = await c.req.parseBody();
   const user = c.get('user');
   const row = await c.env.DB.prepare('SELECT password_hash FROM admin_users WHERE id = ?').bind(user.id).first<{ password_hash: string }>();
   const s = c.get('settings');
   if (!row || !(await verifyPassword(String(body.current ?? ''), row.password_hash))) {
-    return c.html(<AccountPage s={s} email={user.email} error={tr(s)("Your current password is not correct.")} />, 400);
+    return c.html(await accountPage(c, { error: tr(s)("Your current password is not correct.") }), 400);
   }
   const pw = String(body.password ?? '');
-  if (pw.length < 8) return c.html(<AccountPage s={s} email={user.email} error={tr(s)("Choose a new password of at least 8 characters.")} />, 400);
+  if (pw.length < 8) return c.html(await accountPage(c, { error: tr(s)("Choose a new password of at least 8 characters.") }), 400);
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE admin_users SET password_hash = ? WHERE id = ?').bind(await hashPassword(pw), user.id),
     c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
   ]);
-  await createSession(c, user.id);
+  await createSession(c, user.id, user.support);
   return c.redirect('/admin/account?n=password');
 });
 

@@ -30,4 +30,7 @@ jobs:
           D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
           R2_BUCKET: ${{ vars.R2_BUCKET }}
           CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}
+          # Optional: add the store to your hub on every deploy (see "Hub" in README.md).
+          HUB_URL: ${{ vars.HUB_URL }}
+          HUB_REGISTER_KEY: ${{ secrets.HUB_REGISTER_KEY }}
           WRANGLER_SEND_METRICS: 'false'

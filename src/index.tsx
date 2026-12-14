@@ -5,6 +5,9 @@ import { getSettings } from './lib/settings';
 import type { AppEnv } from './lib/types';
 import { admin } from './routes/admin';
 import { api } from './routes/api';
+import { hub } from './routes/hub';
+import { pruneLogs } from './lib/activity';
+import { countView, shouldCount } from './lib/visits';
 import { site } from './routes/site';
 import { MessagePage } from './views/site/about';
 
@@ -44,12 +47,20 @@ app.use('*', async (c, next) => {
       site: sitePage,
     };
     c.set('settings', s);
+    await next();
+    // Visit counts for store pages (see src/lib/visits.ts); after the response, so pages never wait for it.
+    if (sitePage && shouldCount(c.req.raw, c.res)) {
+      const ip = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? 'local';
+      c.executionCtx.waitUntil(countView(c.env.DB, { ip, ua: c.req.header('user-agent') ?? '' }, c.get('viewedProduct') ?? null).catch((e) => console.error('visit count failed', e)));
+    }
+  } else {
+    await next();
   }
-  await next();
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
 });
 
+app.route('/api/hub', hub);
 app.route('/api', api);
 app.route('/admin', admin);
 app.route('/', site);
@@ -83,9 +94,10 @@ function withLanguage(req: Request): Request {
 
 export default {
   fetch: (req: Request, env: AppEnv['Bindings'], ctx: ExecutionContext) => app.fetch(withLanguage(req), env, ctx),
-  // Daily free-tier check (see "triggers" in wrangler.jsonc).
+  // Daily free-tier check and clean-up of old visit and activity rows (see "triggers" in wrangler.jsonc).
   scheduled: (_event: ScheduledController, env: AppEnv['Bindings'], ctx: ExecutionContext) => {
     ctx.waitUntil(refreshUsage(env));
+    ctx.waitUntil(pruneLogs(env.DB).catch((e) => console.error('clean-up failed', e)));
   },
 };
 

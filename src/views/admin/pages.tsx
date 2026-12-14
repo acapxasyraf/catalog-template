@@ -1,5 +1,7 @@
 import type { EnquiryStats } from '../../lib/enquiries';
-import { LANGS, LANG_CODES, dateLocale, tr, ui, type T } from '../../lib/i18n';
+import { LANGS, LANG_CODES, dateLocale, msg, tr, ui, type T } from '../../lib/i18n';
+import type { ActivityRow } from '../../lib/activity';
+import type { VisitDay, TopViewed } from '../../lib/visits';
 import { ADMIN_SORTS } from '../../lib/products';
 import type { Category, ProductImage, ProductRow, Settings, Variant } from '../../lib/types';
 import { level, worst } from '../../lib/usage';
@@ -40,7 +42,33 @@ function EnquiryChart({ s, daily }: { s: Settings; daily: EnquiryStats['daily'] 
   );
 }
 
-export function Dashboard({ s, stats, recent, enquiries, notice }: { s: Settings; stats: DashStats; recent: ProductRow[]; enquiries: EnquiryStats; notice?: string }) {
+function VisitChart({ s, daily }: { s: Settings; daily: VisitDay[] }) {
+  const t = tr(s);
+  const max = Math.max(1, ...daily.map((d) => d.views));
+  const locale = dateLocale(ui(s).lang);
+  const fmt = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  return (
+    <figure class="chart chart-visits" aria-label={t('Page views per day, last 30 days')}>
+      <div class="chart-plot">
+        <span class="chart-max" aria-hidden="true">{max}</span>
+        {daily.map((d) => (
+          <div class="chart-col" tabindex={0} aria-label={`${fmt(d.day)}: ${t('{views} page views, {visitors} visitors', { views: d.views, visitors: d.visitors })}`}>
+            <div class="chart-bar" style={`height:${(d.views / max) * 100}%`}></div>
+            <span class="chart-tip" role="tooltip">{fmt(d.day)}<strong>{d.views}</strong>{t('{n} visitors', { n: d.visitors })}</span>
+          </div>
+        ))}
+      </div>
+      <figcaption class="chart-axis" aria-hidden="true">
+        <span>{fmt(daily[0].day)}</span>
+        <span>{t('Today')}</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+export function Dashboard({ s, stats, recent, enquiries, visits, notice }: { s: Settings; stats: DashStats; recent: ProductRow[]; enquiries: EnquiryStats; visits: { daily: VisitDay[]; top: TopViewed[] }; notice?: string }) {
+  const views30 = visits.daily.reduce((a, d) => a + d.views, 0);
+  const visitors7 = visits.daily.slice(-7).reduce((a, d) => a + d.visitors, 0);
   const unread = s.admin?.unread ?? 0;
   const t = tr(s);
   const w = words(s);
@@ -111,6 +139,38 @@ export function Dashboard({ s, stats, recent, enquiries, notice }: { s: Settings
               ))}
             </ol>
           </>
+        )}
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>{t('Visits, last 30 days')}</h2>
+        </div>
+        <p class="enq-total">
+          {t.rich('{n} page views', { n: <strong>{views30}</strong> })}
+          <span class="muted"> · {t('{n} visitors in the last 7 days', { n: visitors7 })}</span>
+        </p>
+        {views30 > 0 ? (
+          <div class="enq-grid">
+            <VisitChart s={s} daily={visits.daily} />
+            {visits.top.length > 0 && (
+              <div>
+                <h3 class="sub-h">{t('Most viewed')}</h3>
+                <ol class="toplist toplist-plain">
+                  {visits.top.map((x) => (
+                    <li>
+                      <a href={`/admin/products/${x.id}`}>
+                        <span class="toplist-title">{x.title}</span>
+                        <strong class="toplist-n">{x.views}</strong>
+                      </a>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </div>
+        ) : (
+          <p class="muted">{t('Visits are counted from today, without cookies. Your own visits while logged in are not counted.')}</p>
         )}
       </section>
 
@@ -806,7 +866,61 @@ export function SettingsPage({ s, notice, error }: { s: Settings; notice?: strin
   );
 }
 
-export function AccountPage({ s, email, notice, error }: { s: Settings; email: string; notice?: string; error?: string }) {
+const ACTIVITY: Record<string, string> = {
+  setup: msg('Admin account created'),
+  login: msg('Logged in'),
+  support_login: msg('Support signed in'),
+  password_changed: msg('Password changed'),
+  password_reset: msg('New password set with a reset link'),
+  reset_requested: msg('Asked for a password reset'),
+  reset_link: msg('Support created a password reset link'),
+  support_access_on: msg('Support access turned on'),
+  support_access_off: msg('Support access turned off'),
+  listing_created: msg('Added'),
+  listing_updated: msg('Edited'),
+  listing_deleted: msg('Deleted'),
+  listing_duplicated: msg('Duplicated'),
+  bulk: msg('Changed several at once'),
+  import: msg('Imported a spreadsheet'),
+  categories: msg('Changed categories'),
+  settings: msg('Changed store settings'),
+  appearance: msg('Changed the appearance'),
+  texts: msg('Changed texts'),
+  usage_guard_on: msg('Upload guard turned on'),
+  usage_guard_off: msg('Upload guard turned off'),
+  enquiry: msg('Enquiry'),
+};
+const BULK: Record<string, string> = {
+  publish: msg('Show in store'), unpublish: msg('Hide from store'), feature: msg('Feature on home page'), unfeature: msg('Stop featuring'),
+  availability: msg('Set availability…'), category: msg('Move to category…'), delete: msg('Delete'),
+};
+const ACTORS: Record<string, string> = { owner: msg('You'), support: msg('Support'), visitor: msg('Visitor'), system: msg('System') };
+
+function ActivityList({ s, rows }: { s: Settings; rows: ActivityRow[] }) {
+  const t = tr(s);
+  const locale = dateLocale(ui(s).lang);
+  if (!rows.length) return <p class="muted">{t('Nothing yet.')}</p>;
+  return (
+    <ol class="activity">
+      {rows.map((r) => {
+        // Switches store "on"/"off" first; bulk changes store the action first.
+        const [head, ...rest] = r.detail.split(' · ');
+        const toggled = (r.action === 'support_access' || r.action === 'usage_guard') && (head === 'on' || head === 'off');
+        const key = toggled ? `${r.action}_${head}` : r.action;
+        const detail = toggled ? rest.join(' · ') : r.action === 'bulk' && BULK[head] ? [t(BULK[head]).replace('…', ''), ...rest].join(' · ') : r.detail;
+        return (
+          <li class={`act-${r.actor}`}>
+            <time datetime={r.at}>{new Date(r.at).toLocaleString(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kuala_Lumpur' })}</time>
+            <span class="act-who">{t(ACTORS[r.actor] ?? r.actor)}</span>
+            <span>{t(ACTIVITY[key] ?? key)}{detail ? `: ${detail}` : ''}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+export function AccountPage({ s, email, activity, hub, notice, error }: { s: Settings; email: string; activity: ActivityRow[]; hub: boolean; notice?: string; error?: string }) {
   const t = tr(s);
   return (
     <AdminLayout s={s} title={t('Account')} section="account" notice={notice} error={error}>
@@ -818,6 +932,23 @@ export function AccountPage({ s, email, notice, error }: { s: Settings; email: s
           <label class="field"><span>{t('New password')}</span><input type="password" name="password" required minlength={8} autocomplete="new-password" /><small class="muted">{t('At least 8 characters.')}</small></label>
           <button class="btn btn-brand" type="submit">{t('Change password')}</button>
         </form>
+      </section>
+      {hub && (
+        <section class="panel narrow" id="support">
+          <h2>{t('Support access')}</h2>
+          <p class="muted">{t('The person who looks after this website can sign in to help you, with a one-time link from their dashboard. Each visit and every change they make is listed below.')}</p>
+          <form method="post" action="/admin/account/support" class="form">
+            <label class="check">
+              <input type="checkbox" name="supportAccess" value="1" checked={s.supportAccess} />
+              <span>{t('Allow support to sign in')}</span>
+            </label>
+            <button class="btn btn-outline" type="submit">{t('Save')}</button>
+          </form>
+        </section>
+      )}
+      <section class="panel narrow">
+        <h2>{t('Activity')}</h2>
+        <ActivityList s={s} rows={activity} />
       </section>
       <section class="panel narrow more-links">
         <h2>{t('More')}</h2>

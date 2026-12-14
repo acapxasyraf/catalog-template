@@ -84,6 +84,11 @@ export function AdminLayout({ s, title, section, notice, error, children, action
             <h1>{title}</h1>
             {actions && <div class="admin-actions">{actions}</div>}
           </header>
+          {s.admin?.support && (
+            <div class="alert alert-support" role="status">
+              {t('Signed in as support ({who}). The owner sees this visit and every change in Account → Activity.', { who: s.admin.support })}
+            </div>
+          )}
           {alert && section !== 'usage' && <UsageAlert s={s} m={alert} />}
           {notice && <div class="alert alert-ok" role="status" data-autohide>{notice}</div>}
           {error && <div class="alert alert-err" role="alert">{error}</div>}
@@ -140,6 +145,7 @@ export function AuthPage({ s, mode, error, next, setup: setupMode }: { s: Settin
             <button class="btn btn-brand btn-lg btn-block" type="submit">{setup ? t('Create account') : t('Log in')}</button>
           </form>
           )}
+          {!setup && <a class="link small" href="/admin/forgot">{t('Forgot password?')}</a>}
           <a class="link small" href="/">{t('Back to the store')}</a>
         </main>
       </body>

@@ -690,6 +690,54 @@ async function makeImage(browser, svgUrl, size, file) {
   }
 
   // ---------- Admin (mobile) ----------
+  log('\n# Visits and the hub');
+  {
+    const crypto = require('crypto');
+    // A visitor's page views are counted; the logged-in admin's are not.
+    const vc = await browser.newContext({ viewport: { width: 390, height: 800 }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148 Safari/604.1' });
+    const vp = await vc.newPage();
+    const before = await (async () => { await a.goto(BASE + '/admin', { waitUntil: 'networkidle' }); return Number((await a.textContent('.enq-total >> nth=1')).match(/\d+/)?.[0] ?? 0); })();
+    await vp.goto(BASE + '/', { waitUntil: 'networkidle' });
+    await vp.goto(BASE + `/p/${OPTIONS_SLUG}`, { waitUntil: 'networkidle' });
+    await pub2.goto(BASE + '/about', { waitUntil: 'networkidle' }); // the admin's own browser
+    await vp.waitForTimeout(600);
+    await a.goto(BASE + '/admin', { waitUntil: 'networkidle' });
+    const after = Number((await a.textContent('.enq-total >> nth=1')).match(/\d+/)?.[0] ?? 0);
+    assert(after - before === 2, `Overview counts the visitor's 2 page views, not the admin's (${before} → ${after})`);
+    assert((await a.textContent('.toplist-plain')).includes('Celadon'), 'Most viewed lists the listing');
+    await shot(a, 'desktop', '12d-admin-dashboard-visits');
+    // Forgot password, and the signed hub API.
+    await vp.goto(BASE + '/admin/login');
+    assert(!!(await vp.$('a[href="/admin/forgot"]')), 'Login page links to “Forgot password?”');
+    const unsigned = await vp.request.get(BASE + '/api/hub/status');
+    assert([401, 404].includes(unsigned.status()), `Hub addresses refuse unsigned requests (${unsigned.status()})`);
+    const secret = process.env.HUB_SECRET || 'local-hub-secret-0123456789abcdefghij';
+    const sign = (method, p, body = '') => {
+      const time = String(Math.floor(Date.now() / 1000));
+      const hash = crypto.createHash('sha256').update(body).digest('hex');
+      return { 'x-hub-time': time, 'x-hub-signature': crypto.createHmac('sha256', secret).update(`${time}\n${method}\n${p}\n${hash}`).digest('hex') };
+    };
+    if (unsigned.status() === 401) {
+      const st = await (await vp.request.get(BASE + '/api/hub/status?since=0', { headers: sign('GET', '/api/hub/status?since=0') })).json();
+      assert(st.version && st.visits.length === 30 && st.listings.published > 0, `Signed status answers (template ${st.version}, ${st.listings.published} listings)`);
+      assert(st.activity.some((x) => x.action === 'enquiry') && st.activity.some((x) => x.action === 'appearance'), 'Status carries the activity log');
+      const stale = await vp.request.get(BASE + '/api/hub/status', { headers: { ...sign('GET', '/api/hub/status'), 'x-hub-time': String(Math.floor(Date.now() / 1000) - 900) } });
+      assert(stale.status() === 401, 'An old signature is refused');
+      const body = JSON.stringify({ by: 'Support' });
+      const link = await (await vp.request.post(BASE + '/api/hub/login-link', { headers: { ...sign('POST', '/api/hub/login-link', body), 'content-type': 'application/json' }, data: body })).json();
+      await vp.goto(link.url);
+      assert(vp.url() === BASE + '/admin' && (await vp.textContent('.alert-support')).includes('Support'), 'A support link signs in once, with a banner');
+      await shot(vp, 'mobile', '26-admin-support-banner', { full: false });
+      await vc.clearCookies();
+      await vp.goto(link.url);
+      assert((await vp.textContent('.alert-err')).includes('expired'), 'The support link does not work twice');
+    }
+    await a.goto(BASE + '/admin/account', { waitUntil: 'networkidle' });
+    assert((await a.textContent('.activity')).includes('Changed the appearance'), 'Account lists recent activity');
+    await shot(a, 'desktop', '18b-admin-account-activity');
+    await vc.close();
+  }
+
   log('\n# Admin (mobile)');
   const m = await mobile.newPage();
   await m.goto(BASE + '/admin', { waitUntil: 'networkidle' });

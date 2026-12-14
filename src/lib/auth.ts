@@ -31,21 +31,26 @@ export async function verifyPassword(password: string, stored: string) {
   return diff === 0;
 }
 
-async function sha256(s: string) {
+export async function sha256(s: string) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export async function createSession(c: Context<{ Bindings: Env; Variables: any }>, userId: number) {
-  const token = b64(crypto.getRandomValues(new Uint8Array(32))).replace(/[+/=]/g, (ch) => ({ '+': '-', '/': '_', '=': '' })[ch]!);
-  const expires = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
-  await c.env.DB.prepare('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)').bind(await sha256(token), userId, expires).run();
+/** A random URL-safe token, for session cookies and one-time links. */
+export const newToken = () => b64(crypto.getRandomValues(new Uint8Array(32))).replace(/[+/=]/g, (ch) => ({ '+': '-', '/': '_', '=': '' })[ch]!);
+
+/** Owner sessions last 14 days; support sessions (signed in from the hub) 2 hours. */
+export async function createSession(c: Context<{ Bindings: Env; Variables: any }>, userId: number, support = '') {
+  const token = newToken();
+  const seconds = support ? 2 * 3600 : SESSION_DAYS * 86400;
+  const expires = Math.floor(Date.now() / 1000) + seconds;
+  await c.env.DB.prepare('INSERT INTO sessions (id, user_id, expires_at, support) VALUES (?, ?, ?, ?)').bind(await sha256(token), userId, expires, support).run();
   setCookie(c, COOKIE, token, {
     httpOnly: true,
     secure: new URL(c.req.url).protocol === 'https:',
     sameSite: 'Lax',
     path: '/',
-    maxAge: SESSION_DAYS * 86400,
+    maxAge: seconds,
   });
 }
 
@@ -60,13 +65,13 @@ export async function currentUser(c: Context<{ Bindings: Env; Variables: any }>)
   if (!token) return null;
   const now = Math.floor(Date.now() / 1000);
   return c.env.DB.prepare(
-    'SELECT u.id, u.email FROM sessions s JOIN admin_users u ON u.id = s.user_id WHERE s.id = ? AND s.expires_at > ?',
+    'SELECT u.id, u.email, s.support FROM sessions s JOIN admin_users u ON u.id = s.user_id WHERE s.id = ? AND s.expires_at > ?',
   )
     .bind(await sha256(token), now)
-    .first<{ id: number; email: string }>();
+    .first<{ id: number; email: string; support: string }>();
 }
 
-export type AdminVars = { user: { id: number; email: string } };
+export type AdminVars = { user: { id: number; email: string; support: string } };
 
 /** Requires a logged-in admin. Redirects to setup when no admin exists yet. */
 export const requireAdmin: MiddlewareHandler<{ Bindings: Env; Variables: any }> = async (c, next) => {

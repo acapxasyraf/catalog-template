@@ -9,7 +9,12 @@
 //   node scripts/deploy.mjs            apply migrations and deploy
 //   node scripts/deploy.mjs --dry-run  build only, show the config that would be used
 //   node scripts/deploy.mjs --config-only  only write wrangler.deploy.json (for other wrangler commands)
+//
+// With HUB_URL (store.config.json or environment) and HUB_REGISTER_KEY (environment only, the hub's
+// REGISTER_KEY secret), each deploy also adds the store to the hub: it creates a new key for the
+// store, saves it as the HUB_SECRET secret and sends it to the hub with the store's address.
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const dryRun = process.argv.includes('--dry-run');
@@ -65,6 +70,9 @@ if (customDomain) {
 // Lets the Usage page read account-wide numbers once CF_ANALYTICS_TOKEN is saved as a secret.
 const accountId = pick('CF_ACCOUNT_ID') || pick('CLOUDFLARE_ACCOUNT_ID');
 if (accountId) cfg.vars = { ...cfg.vars, CF_ACCOUNT_ID: accountId };
+// The hub that watches this store (see the catalog-hub project). Its address is not secret.
+const hubUrl = pick('HUB_URL').replace(/\/+$/, '');
+if (hubUrl) cfg.vars = { ...cfg.vars, HUB_URL: hubUrl };
 delete cfg.$schema;
 
 // Written next to wrangler.jsonc so relative paths (src/, public/, migrations/) still resolve.
@@ -80,5 +88,37 @@ if (configOnly) {
 } else {
   // Only migrations this database has not run yet are applied, so this is safe on every deploy.
   wrangler('d1', 'migrations', 'apply', 'DB', '--remote');
-  wrangler('deploy');
+  const log = execFileSync('npx', ['wrangler', 'deploy', '--config', out], { stdio: ['inherit', 'pipe', 'inherit'] }).toString();
+  process.stdout.write(log);
+  if (hubUrl) await registerWithHub(log);
+}
+
+/** Adds (or updates) this store in the hub. A failure here never fails the deploy. */
+async function registerWithHub(deployLog) {
+  const key = (process.env.HUB_REGISTER_KEY || '').trim();
+  if (!key) {
+    console.log(`\nHub: HUB_URL is set but HUB_REGISTER_KEY is not, so the store was not added to ${hubUrl}. Set it and deploy again, or add the store on the hub's "Add store" page.`);
+    return;
+  }
+  const url = customDomain ? `https://${customDomain}` : (deployLog.match(/https:\/\/[a-z0-9.-]+\.workers\.dev/i) || [])[0];
+  if (!url) {
+    console.log('\nHub: could not tell the store address from the deploy output; set CUSTOM_DOMAIN, or add the store on the hub by hand.');
+    return;
+  }
+  // A fresh key on every deploy: saved on the store first, then sent to the hub.
+  const secret = randomBytes(32).toString('base64url');
+  try {
+    execFileSync('npx', ['wrangler', 'secret', 'put', 'HUB_SECRET', '--config', out], { input: secret, stdio: ['pipe', 'ignore', 'inherit'] });
+    const res = await fetch(`${hubUrl}/api/register`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ url, name: cfg.name, secret }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    console.log(`\nHub: ${data.added ? 'added' : 'updated'} ${url} on ${hubUrl}.`);
+  } catch (e) {
+    console.log(`\nHub: could not register the store (${e.message}). The store works; deploy again to retry.`);
+  }
 }

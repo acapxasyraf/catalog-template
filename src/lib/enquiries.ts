@@ -1,6 +1,8 @@
 import { CONTACT_METHODS, type ContactMethod } from './types';
 
-const BOT = /bot|crawl|spider|slurp|preview|facebookexternalhit|whatsapp|headless|lighthouse/i;
+import { logActivity } from './activity';
+
+export const BOT = /bot|crawl|spider|slurp|preview|facebookexternalhit|whatsapp|headless|lighthouse|monitor|curl|wget|python|http-client|catalog-hub/i;
 const DEDUPE_MINUTES = 30;
 const MAX_PER_VISITOR_PER_DAY = 40;
 
@@ -9,13 +11,21 @@ async function sha256(s: string) {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+let cachedSalt = '';
+
 /** A per-store random salt, created on first use, so visitor hashes can't be reversed to IPs. */
 async function salt(db: D1Database) {
+  if (cachedSalt) return cachedSalt;
   const row = await db.prepare("SELECT value FROM settings WHERE key = 'salt'").first<{ value: string }>();
-  if (row) return row.value;
+  if (row) return (cachedSalt = row.value);
   const value = crypto.randomUUID() + crypto.randomUUID();
   await db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('salt', ?)").bind(value).run();
-  return (await db.prepare("SELECT value FROM settings WHERE key = 'salt'").first<{ value: string }>())!.value;
+  return (cachedSalt = (await db.prepare("SELECT value FROM settings WHERE key = 'salt'").first<{ value: string }>())!.value);
+}
+
+/** A visitor code that changes every day: a salted hash of the address and browser, never the address itself. */
+export async function visitorId(db: D1Database, day: string, req: { ip: string; ua: string }) {
+  return (await sha256(`${await salt(db)}|${day}|${req.ip}|${req.ua}`)).slice(0, 32);
 }
 
 /**
@@ -31,12 +41,14 @@ export async function recordEnquiry(
   if (!CONTACT_METHODS.includes(method) || BOT.test(req.ua)) return 'ignored';
   const productId = Number.isInteger(body.product_id) ? (body.product_id as number) : null;
   const variantId = Number.isInteger(body.variant_id) ? (body.variant_id as number) : null;
+  let title = '';
   if (productId !== null) {
-    const ok = await db.prepare('SELECT 1 FROM products WHERE id = ? AND published = 1').bind(productId).first();
-    if (!ok) return 'ignored';
+    const row = await db.prepare('SELECT title FROM products WHERE id = ? AND published = 1').bind(productId).first<{ title: string }>();
+    if (!row) return 'ignored';
+    title = row.title;
   }
   const day = new Date().toISOString().slice(0, 10);
-  const visitor = (await sha256(`${await salt(db)}|${day}|${req.ip}|${req.ua}`)).slice(0, 32);
+  const visitor = await visitorId(db, day, req);
   const recent = await db
     .prepare(
       `SELECT
@@ -46,10 +58,12 @@ export async function recordEnquiry(
     .bind(visitor, productId, method)
     .first<{ dup: number; today: number }>();
   if (recent && (recent.dup > 0 || recent.today >= MAX_PER_VISITOR_PER_DAY)) return 'ignored';
-  await db
-    .prepare('INSERT INTO enquiries (product_id, variant_id, method, visitor, lang) VALUES (?, ?, ?, ?, ?)')
-    .bind(productId, variantId, method, visitor, body.lang === 'ms' || body.lang === 'en' ? body.lang : '')
-    .run();
+  await db.batch([
+    db
+      .prepare('INSERT INTO enquiries (product_id, variant_id, method, visitor, lang) VALUES (?, ?, ?, ?, ?)')
+      .bind(productId, variantId, method, visitor, body.lang === 'ms' || body.lang === 'en' ? body.lang : ''),
+    logActivity(db, 'visitor', 'enquiry', `${method}${title ? ` · ${title}` : ''}`),
+  ]);
   return 'recorded';
 }
 

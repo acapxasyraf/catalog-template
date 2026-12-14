@@ -2,6 +2,25 @@
 
 Template releases. Stores see their version on the admin Account page.
 
+## 1.5.0
+
+- Visits on the Overview: page views and visitors per day for 30 days, and the most viewed
+  listings. Counted on the server without cookies or stored IP addresses (a salted visitor code that
+  changes daily); bots, the admin's own browsing and the Appearance preview are not counted.
+- Activity log (Account → Activity): logins, edits, deletions, bulk changes, imports, settings,
+  appearance and text changes, enquiries, and every support visit.
+- “Forgot password?” on the login page. With a hub connected, the request goes to the person who
+  looks after the store, who sends a one-time link (valid for a day) to set a new password; using
+  it signs out other sessions. Without a hub the page says whom to ask.
+- Hub connection (optional, see the catalog-hub project): with `HUB_URL` and the `HUB_SECRET` key,
+  the hub reads the store's status (visits, enquiries, listings, usage, activity, reset requests)
+  through signed requests, and can open the admin with a one-time support link. Support sessions
+  last two hours and show a banner; owners can turn support access off in Account.
+- `scripts/deploy.mjs` adds the store to the hub on each deploy when `HUB_URL` and
+  `HUB_REGISTER_KEY` are set. The GitHub deploy workflow passes both.
+- Database migration `0004` adds the visit, activity, one-time link and reset request tables. Old
+  visit rows are removed by the daily cron.
+
 ## 1.4.0
 
 - Appearance page (Admin → Appearance): six ready-made styles (Clean, Bold, Showroom dark,

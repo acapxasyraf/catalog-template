@@ -412,3 +412,19 @@ form.inline { display: inline; margin: 0; }
 .text-lang { font-size: .75rem; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
 .text-default { display: block; font-weight: 500; margin: 2px 0 6px; white-space: pre-line; }
 .texts-reset { margin-top: 18px; }
+
+/* ---------- Visits, activity, support (1.5) ---------- */
+.chart-visits .chart-bar { background: color-mix(in oklab, var(--ink) 55%, var(--surface)); }
+.chart-visits .chart-col:hover .chart-bar { background: var(--ink); }
+.chart-tip { gap: 2px; }
+.toplist-plain a { grid-template-columns: minmax(0, 1fr) 48px; }
+@media (max-width: 640px) { .toplist-plain a { grid-template-columns: minmax(0, 1fr) 40px; } }
+.alert-support { background: #EAF1FB; color: #163A5A; border: 1px solid #C7D9F0; }
+.activity { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto; }
+.activity li { display: grid; grid-template-columns: 108px 64px minmax(0, 1fr); gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: .875rem; align-items: baseline; }
+.activity li:first-child { border-top: 0; }
+.activity time { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.activity .act-who { font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--ink-2); }
+.activity .act-support .act-who { color: #1F4E79; }
+.activity li > span:last-child { overflow-wrap: anywhere; }
+@media (max-width: 640px) { .activity li { grid-template-columns: 1fr auto; } .activity li > span:last-child { grid-column: 1 / -1; } }

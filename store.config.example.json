@@ -4,5 +4,6 @@
   "D1_DATABASE_ID": "paste the id printed by: npx wrangler d1 create my-store-db",
   "R2_BUCKET": "my-store-media",
   "CUSTOM_DOMAIN": "optional, e.g. shop.example.my (leave empty to use workers.dev)",
-  "CF_ACCOUNT_ID": "optional: your Cloudflare account id, for account-wide usage on the Usage page"
+  "CF_ACCOUNT_ID": "optional: your Cloudflare account id, for account-wide usage on the Usage page",
+  "HUB_URL": "optional: your hub address, e.g. https://hub.example.my (also set HUB_REGISTER_KEY when deploying)"
 }

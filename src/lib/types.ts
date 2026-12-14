@@ -15,6 +15,9 @@ export type Env = {
   /** Optional, for account-wide free-tier usage: the Cloudflare account id and a token with Account Analytics: Read. */
   CF_ACCOUNT_ID?: string;
   CF_ANALYTICS_TOKEN?: string;
+  /** The hub that watches this store (template 1.5): its address, and this store's own key, shared with the hub. */
+  HUB_URL?: string;
+  HUB_SECRET?: string;
 };
 
 export type ContactMethod = 'whatsapp' | 'call' | 'sms' | 'email';
@@ -66,6 +69,8 @@ export type Settings = {
   watermark: { enabled: boolean; mode: 'logo' | 'text'; position: 'br' | 'bl' | 'tr' | 'tl' | 'c'; text: string };
   /** Refuse new uploads when Cloudflare's free allowance is nearly used up. */
   usageGuard: boolean;
+  /** Lets the hub sign in to this admin to help (the owner sees each visit in Account → Activity). */
+  supportAccess: boolean;
   /** Fonts, shapes, background, listing layout and home page sections. */
   appearance: Appearance;
   /** The seller's own wording for site texts, per language: English text (the key) → their version. */
@@ -73,7 +78,7 @@ export type Settings = {
   /** Per-request language context. Never saved. */
   ui?: Ui;
   /** Admin pages only: latest free-tier check and new-enquiry count. Never saved. */
-  admin?: { usage: UsageSnapshot | null; unread: number };
+  admin?: { usage: UsageSnapshot | null; unread: number; support: string };
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -113,6 +118,7 @@ export const DEFAULT_SETTINGS: Settings = {
   secondary: { tagline: '', heroTitle: '', heroText: '', about: '', messageTemplate: '' },
   watermark: { enabled: false, mode: 'text', position: 'br', text: '' },
   usageGuard: true,
+  supportAccess: true,
   appearance: DEFAULT_APPEARANCE,
   texts: {},
 };
@@ -162,5 +168,6 @@ export type Variant = {
 
 export const CONTACT_METHODS = ['whatsapp', 'call', 'sms', 'email'] as const;
 
-export type AdminUser = { id: number; email: string };
-export type AppEnv = { Bindings: Env; Variables: { settings: Settings; user: AdminUser } };
+/** support is the hub user's email when the hub signed in, empty for the owner. */
+export type AdminUser = { id: number; email: string; support: string };
+export type AppEnv = { Bindings: Env; Variables: { settings: Settings; user: AdminUser; viewedProduct?: number } };

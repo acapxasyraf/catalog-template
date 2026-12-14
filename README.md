@@ -42,7 +42,9 @@ There is no separate frontend build. `wrangler deploy` ships everything.
 - Appearance: ready-made styles, fonts, corners, background, layout and photo shape, home page top and section order, with a live preview. See *Appearance and texts* below
 - Texts: change any wording visitors see, in English and Malay
 - Store settings: languages, what the store sells (the word for its items and its availability labels, in English and Malay), logo upload (also generates the app icons), store name and tagline, home headline, about text, owner, address, hours, map link, currency and number format, WhatsApp, phone and email, which contact methods to show, the message template, and social links
-- Account: change password, log out
+- Visits: page views, visitors and the most viewed listings over 30 days, counted without cookies
+- Account: change password, recent activity (yours, support's and enquiries), support access switch, log out
+- Forgotten password: “Forgot password?” sends a request to the hub; see *Hub* below
 
 ## Run locally
 
@@ -153,6 +155,29 @@ Fonts are self-hosted from `public/fonts` under the SIL Open Font License: Brico
 Albert Sans, Fraunces, Source Sans 3, Barlow, Barlow Condensed, Nunito, DM Serif Display and
 DM Sans. Only the chosen pair is preloaded.
 
+## Hub
+
+The separate **catalog-hub** project is one dashboard for all your stores: visits, enquiries,
+storage, domain expiry, activity, password reset requests, and an **Open admin** button. A store
+joins it with two settings:
+
+| Setting | Where | What it is |
+|---|---|---|
+| `HUB_URL` | `store.config.json` or a GitHub variable | the hub's address, e.g. `https://hub.example.my` |
+| `HUB_REGISTER_KEY` | environment or a GitHub secret, where you deploy from | the hub's `REGISTER_KEY` |
+
+With both set, `scripts/deploy.mjs` creates a key for the store on every deploy, saves it as the
+`HUB_SECRET` secret and registers the store with the hub. Requests between them are signed with that
+key (HMAC-SHA256, refused after five minutes; `src/lib/hub-sign.ts`), at `/api/hub/status`,
+`/api/hub/login-link` and `/api/hub/reset-link`. Without `HUB_SECRET` those addresses answer 404.
+
+What the owner sees and controls:
+- **Forgot password?** on the login page sends a request to the hub. The person who looks after
+  the store sends back a one-time link, valid for a day, by WhatsApp or email.
+- **Support access** (Account): the hub can sign in with a one-time link for a two-hour session
+  that shows a banner. Each visit and every change is in **Account → Activity**. Switching it off
+  also ends an open support session.
+
 ## Free-tier guard
 
 Everything runs on Cloudflare's free allowance. **Usage** in the admin shows how close the store is:
@@ -206,13 +231,14 @@ Files can have up to 2,000 rows (5 MB). Cells starting with `=`, `+`, `-` or `@`
 
 - The Workers Free plan allows 50 database or storage calls per request. CSV imports and bulk edits are split into steps that stay under that, and enquiry counting uses 3 to 4 calls per tap.
 - The photo watermark is drawn in the browser while the photo is resized. JPEG, PNG and WebP uploads get it; GIF and AVIF uploads, photos downloaded by a CSV import, and photos uploaded before it was switched on do not.
+- Each counted page view costs two or three database writes (five million reads and 100,000 writes a day are free), so a store gets roughly 35,000 counted page views a day before visits alone reach the write limit.
 - Password hashing uses PBKDF2 with 100,000 iterations. That has not been measured on a deployed Worker. The Free plan's 10 ms CPU limit per request may be too tight for a login; if logins fail with a CPU-limit error, use the Paid plan or lower the iteration count in `src/lib/auth.ts`.
 
 ## Project layout
 
 ```
 src/index.tsx            app entry: settings middleware, security headers, error pages
-src/routes/              site.tsx (public pages, sitemaps, media), admin.tsx, api.ts (enquiry counter)
+src/routes/              site.tsx (public pages, sitemaps, media), admin.tsx, api.ts (enquiry counter), hub.ts (signed hub API)
 src/lib/                 auth, settings, product queries and search, saving products, CSV, enquiries, media uploads
 src/views/site/          public pages (layout, home, listing, product, about)
 src/views/admin/         admin pages
@@ -220,6 +246,7 @@ public/                  styles.css, admin.css, app.js, admin.js, sw.js, fonts, 
 migrations/              D1 schema
 src/lib/i18n.ts          languages: t('…') translation, /ms/… addresses; i18n-ms.json holds the Malay texts
 src/lib/appearance.ts    styles, fonts and layout choices (Admin → Appearance)
+src/lib/visits.ts        cookie-less visit counts; activity.ts the activity log; hub-sign.ts signed hub requests
 src/lib/usage.ts         free-tier meters (R2 bucket list, D1 size, optional account-wide GraphQL)
 scripts/i18n-check.mjs   lists texts missing from a translation
 scripts/seed.mjs         demo data generator

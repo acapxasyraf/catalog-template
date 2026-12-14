@@ -1,2 +1,7 @@
 # Copy to .dev.vars for local development. In production use: npx wrangler secret put SETUP_TOKEN
 SETUP_TOKEN=change-me-to-a-long-random-value
+
+# Optional: try the hub locally (the catalog-hub project, run on port 8799). Any long value works
+# as the key, as long as the hub has the same one for this store.
+# HUB_URL=http://127.0.0.1:8799
+# HUB_SECRET=local-hub-secret-0123456789abcdefghij

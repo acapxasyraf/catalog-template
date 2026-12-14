@@ -81,6 +81,7 @@ site.get('/p/:slug', async (c) => {
     relatedProducts(c.env.DB, p, 4),
   ]);
   const url = `${new URL(c.req.url).origin}/p/${p.slug}`;
+  c.set('viewedProduct', p.id);
   const selectedId = Number(c.req.query('v')) || null;
   return c.html(<ProductPage s={s} p={p} images={images} variants={variants} selectedId={selectedId} related={related} url={url} />);
 });

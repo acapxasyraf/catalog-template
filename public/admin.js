@@ -521,9 +521,9 @@
   });
   const cfNote = $('[data-cf-robots]');
   if (cfNote) {
-    // The zone setting prepends its own lines to the Worker's robots.txt.
+    // The store's robots.txt starts with "# <store name>"; Cloudflare's managed setting puts its own lines in front.
     fetch('/robots.txt', { cache: 'no-store' }).then((r) => r.text()).then((txt) => {
-      cfNote.hidden = !/Cloudflare Managed|BEGIN Cloudflare/i.test(txt);
+      cfNote.hidden = txt.trimStart().startsWith(cfNote.dataset.first) || !/User-agent/i.test(txt);
     }).catch(() => {});
   }
 

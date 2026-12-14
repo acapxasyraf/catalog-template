@@ -850,6 +850,7 @@ async function makeImage(browser, svgUrl, size, file) {
     // Search & AI settings.
     log('\n# Search & AI');
     await a.goto(BASE + '/admin/seo', { waitUntil: 'networkidle' });
+    assert(await a.isHidden('[data-cf-robots]'), "No Cloudflare robots.txt warning when robots.txt is the store's own");
     await a.fill('input[name=city]', 'Kota Bharu');
     await a.fill('input[name=postcode]', '15000');
     await a.fill('input[name=lat]', '6.1254');

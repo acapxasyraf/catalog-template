@@ -197,7 +197,7 @@ export function SeoPage({ s, origin, stats, notice, error }: { s: Settings; orig
               </label>
             ))}
           </fieldset>
-          <p class="alert alert-warn" data-cf-robots hidden>
+          <p class="alert alert-warn" data-cf-robots data-first={`# ${s.storeName}`} hidden>
             {t('Cloudflare adds its own AI rules to your robots.txt, which block AI training crawlers whatever you choose here. To change them, open the Cloudflare dashboard, then Security, Bots, and the robots.txt setting.')}
           </p>
         </section>

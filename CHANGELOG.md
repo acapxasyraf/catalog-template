@@ -2,6 +2,11 @@
 
 Template releases. Stores see their version on the admin Account page.
 
+## 1.7.1
+
+- Search & AI: the warning about Cloudflare's own robots.txt now appears whenever Cloudflare adds its
+  lines in front of the store's (it looked for wording Cloudflare doesn't always use).
+
 ## 1.7.0
 
 - Listing types: cars and vehicles, electronics, fashion, food, property, services, rentals and

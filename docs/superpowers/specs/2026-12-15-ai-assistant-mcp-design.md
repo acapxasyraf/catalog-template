@@ -131,6 +131,16 @@ admin page.
 - **Saving**: the admin's listing save is split into a function both the form and the tools call, so
   partial updates (only the fields given) use the same rules, search index and refresh.
 
+## Operator decisions (2026-12-15)
+
+- **Stay on Cloudflare's free plan for now**: the free-allowance design above is required, not
+  optional (24-hour access tokens, registration limits, D1 for counters, closed when off).
+- **Product name: Catalogger.** Where the platform speaks for itself it says Catalogger: the MCP
+  server's name (what AI apps show, e.g. "Catalogger: Kereta Aminah"), the consent page ("Catalogger
+  · {store}"), the connection steps in the admin. The store's own pages keep the store's name.
+- An official domain with email comes before go-live; nothing here depends on it (each store's
+  connection address is on its own domain).
+
 ## Left to the builder
 
 - Exact tool input schemas and result wording; how photos from links reuse the CSV import's fetcher.

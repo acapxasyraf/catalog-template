@@ -25,7 +25,7 @@ import { AVAILABILITY_KEYS, DEFAULT_WORDING, DEFAULT_WORDING_MS, WORDING_PRESETS
 import { AuthPage } from '../views/admin/layout';
 import { AccountPage, CategoriesPage, Dashboard, ProductForm, ProductsList, SettingsPage } from '../views/admin/pages';
 import { cleanMapUrl, placeText, stateCode, storePlaceText } from '../lib/location';
-import { assistantOn } from '../lib/assistant';
+import { assistantMissingKv, assistantOn } from '../lib/assistant';
 import { announceSlugs, categorySlug, ensureCategory, saveListingInput, slugsOf, syncImages } from '../lib/listing-save';
 
 /** Towns already used on listings, suggested on the listing form (template 1.11). */
@@ -344,7 +344,7 @@ admin.use('*', async (c, next) => {
   try { usage = usageRow.results[0] ? JSON.parse((usageRow.results[0] as { value: string }).value) : null; } catch { /* re-measured below */ }
   const hub = !!(c.env.HUB_URL && c.env.HUB_SECRET);
   const unreadN = user.member?.perms.leads === 'none' ? 0 : (unread.results[0] as { n: number }).n;
-  c.get('settings').admin = { usage, unread: unreadN, support: user.support, hub, tour: tourState(user, hub), team: teamOn(c.env, c.get('settings')), assistant: assistantOn(c.env, c.get('settings')), sales: user.member, reviews: showReviews, reviewsAsk: reviewsOn(c.env, c.get('settings')), reviewsUnseen: (unseen.results[0] as { n: number }).n };
+  c.get('settings').admin = { usage, unread: unreadN, support: user.support, hub, tour: tourState(user, hub), team: teamOn(c.env, c.get('settings')), assistant: assistantOn(c.env, c.get('settings')) || (!user.member && assistantMissingKv(c.env, c.get('settings'))), sales: user.member, reviews: showReviews, reviewsAsk: reviewsOn(c.env, c.get('settings')), reviewsUnseen: (unseen.results[0] as { n: number }).n };
   // Listings written before this template version are brought in line with their types once.
   await ensureListingsCurrent(db, c.get('settings'));
   // The daily cron keeps this fresh; this covers stores deployed without it.

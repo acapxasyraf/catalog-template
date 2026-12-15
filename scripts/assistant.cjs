@@ -610,6 +610,41 @@ sections.budget = async (browser) => {
   clearCounters();
 };
 
+/** A store deployed without the KV binding (e.g. its deploy could not create one): it says why. */
+sections.nokv = async (browser) => {
+  log('# Without the KV binding');
+  const fs = require('fs');
+  const { spawn } = require('child_process');
+  const root = __dirname + '/..';
+  await setFeatures({ assistant: { on: true }, team: { on: true } });
+  await ensureOwner(browser);
+  const st = await signed('GET', '/api/hub/status');
+  ok(st.json.assistant && st.json.assistant.kv === true, 'Hub status says the store has the binding');
+  // The same store and database, started without OAUTH_KV, on another port.
+  const cfg = fs.readFileSync(root + '/wrangler.jsonc', 'utf8').replace(/^\s*"kv_namespaces".*$/m, '');
+  const file = root + '/.wrangler/nokv.jsonc';
+  fs.writeFileSync(file, cfg.replace('"main": "src/index.tsx"', `"main": "../src/index.tsx"`).replace('"directory": "./public"', '"directory": "../public"').replace('"migrations_dir": "migrations"', '"migrations_dir": "../migrations"'));
+  const port = 8788;
+  const child = spawn('npx', ['wrangler', 'dev', '--config', file, '--port', String(port), '--ip', '127.0.0.1', '--persist-to', root + '/.wrangler/state', '--env-file', root + '/.dev.vars'], { cwd: root, stdio: 'ignore', detached: true });
+  const B2 = `http://127.0.0.1:${port}`;
+  try {
+    for (let i = 0; i < 60; i++) { if (await fetch(B2 + '/').then(() => true, () => false)) break; await new Promise((r) => setTimeout(r, 1000)); }
+    ok((await fetch(B2 + '/mcp', { method: 'POST' })).status === 404, 'Without the binding the assistant addresses stay closed');
+    const ctx = await browser.newContext();
+    const p = await ctx.newPage();
+    await p.goto(B2 + '/admin/login');
+    await login(p, OWNER);
+    await p.goto(B2 + '/admin/assistant');
+    ok(new URL(p.url()).pathname === '/admin/assistant' && /storage/i.test(await p.textContent('main')) && !(await p.$('[data-mcp-address]')), 'The owner\'s AI assistant page says why it is not available');
+    const st2 = await fetch(B2 + '/api/hub/status', { headers: (() => { const time = String(Math.floor(Date.now() / 1000)); return { 'x-hub-time': time, 'x-hub-signature': crypto.createHmac('sha256', SECRET).update(`${time}\nGET\n/api/hub/status\n${sha('')}`).digest('hex') }; })() }).then((r) => r.json());
+    ok(st2.assistant && st2.assistant.kv === false, 'and the hub hears that the binding is missing');
+    await ctx.close();
+  } finally {
+    try { process.kill(-child.pid); } catch {}
+    fs.rmSync(file, { force: true });
+  }
+};
+
 (async () => {
   const only = process.argv.slice(2);
   const names = Object.keys(sections).filter((n) => !only.length || only.includes(n));

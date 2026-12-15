@@ -15,6 +15,10 @@ import type { Env, Settings } from './types';
 export const assistantOn = (env: Pick<Env, 'HUB_SECRET' | 'OAUTH_KV'>, s: Pick<Settings, 'features'>) =>
   !!env.HUB_SECRET && !!env.OAUTH_KV && s.features.assistant.on;
 
+/** Switched on by the hub, but the store was deployed without its KV namespace: the admin says why it is unavailable. */
+export const assistantMissingKv = (env: Pick<Env, 'HUB_SECRET' | 'OAUTH_KV'>, s: Pick<Settings, 'features'>) =>
+  !!env.HUB_SECRET && !env.OAUTH_KV && s.features.assistant.on;
+
 /** Addresses the assistant uses: closed (404) while the feature is off. */
 export const isAssistantPath = (path: string) =>
   path === '/mcp' || path.startsWith('/mcp/') || path === '/authorize' || path.startsWith('/oauth/') || path === '/register' || path.startsWith('/.well-known/oauth-');

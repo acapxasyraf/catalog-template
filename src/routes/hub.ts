@@ -88,7 +88,7 @@ hub.get('/status', async (c) => {
     // Template 1.9: reviews received (never their text or private notes).
     reviews: await reviewStats(db),
     // AI assistant (1.12): open connections and tool calls over the last 7 days.
-    assistant: await assistantStatus(db),
+    assistant: { ...(await assistantStatus(db)), kv: !!c.env.OAUTH_KV },
     admins: admins.n,
     // When the owner finished the first-login admin tour (null: not yet; every admin account must take it).
     guideDoneAt: admins.n && admins.guided === admins.n ? admins.guide : null,

@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { logActivity } from '../lib/activity';
-import { assistantOn, listConnections, revokeGrants } from '../lib/assistant';
+import { assistantMissingKv, assistantOn, listConnections, revokeGrants } from '../lib/assistant';
 import { tr } from '../lib/i18n';
 import type { AppEnv } from '../lib/types';
 import { AssistantPage } from '../views/admin/assistant';
@@ -15,6 +15,11 @@ type C = Context<AppEnv>;
 
 assistantAdmin.use('*', async (c, next) => {
   const member = c.get('user').member;
+  // Switched on but deployed without its storage: the owner sees why, not a missing page.
+  if (!member && assistantMissingKv(c.env, c.get('settings'))) {
+    if (c.req.method !== 'GET') return c.redirect('/admin/assistant');
+    return c.html(<AssistantPage s={c.get('settings')} address="" connections={[]} owner missingKv />);
+  }
   if (!assistantOn(c.env, c.get('settings')) || (member && !member.perms.assistant)) return c.redirect('/admin');
   await next();
 });

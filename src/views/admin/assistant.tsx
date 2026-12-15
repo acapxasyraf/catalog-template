@@ -8,7 +8,7 @@ import { AdminLayout } from './layout';
  * AI assistant (template 1.12): the address to add in an AI app, how to add it, and the apps
  * connected. The owner sees everyone's connections; a salesperson only their own.
  */
-export function AssistantPage({ s, address, connections, owner, notice }: { s: Settings; address: string; connections: Connection[]; owner: boolean; notice?: string }) {
+export function AssistantPage({ s, address, connections, owner, notice, missingKv }: { s: Settings; address: string; connections: Connection[]; owner: boolean; notice?: string; missingKv?: boolean }) {
   const t = tr(s);
   const w = words(s);
   const locale = dateLocale(ui(s).lang);
@@ -17,6 +17,13 @@ export function AssistantPage({ s, address, connections, owner, notice }: { s: S
   return (
     <AdminLayout s={s} title={t('AI assistant')} section="assistant" notice={notice}>
       <p class="lede muted">{t('Connect an AI app such as Claude or ChatGPT to your store. Then ask it to find, add or change {many}, mark them sold, or tell you what buyers looked at this week.', w)}</p>
+
+      {missingKv ? (
+        <div class="alert alert-warn" role="alert" data-missing-kv>
+          <p>{t('The AI assistant is switched on for your store, but the store was deployed without its sign-in storage (a Cloudflare KV namespace), so AI apps cannot connect yet.')}</p>
+          <p>{t('Deploy the store again with npm run deploy: it creates the storage (named after the store, ending in -oauth). If your store is looked after for you, ask that person.')}</p>
+        </div>
+      ) : (<>
 
       <section class="panel">
         <h2>{t('Connection address')}</h2>
@@ -79,6 +86,7 @@ export function AssistantPage({ s, address, connections, owner, notice }: { s: S
           </div>
         )}
       </section>
+      </>)}
     </AdminLayout>
   );
 }

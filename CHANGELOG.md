@@ -2,6 +2,16 @@
 
 Template releases. Stores see their version on the admin Account page.
 
+## 1.10.0
+
+- Self-serve hosting: the hub can create a store itself. `POST /api/hub/owner` sets up the owner
+  (who then sets a password through a one-time link), the store's name, language and WhatsApp, and
+  starter categories, a look and item words for its type of listings. `POST /api/hub/daily` runs
+  the daily jobs for stores the hub hosts (they have no cron of their own).
+- Releases: `node scripts/release.mjs` builds the store as one manifest (Worker, static files,
+  migrations); a version tag uploads it to the hub (`.github/workflows/release.yml`), which rolls it
+  out to the stores it hosts, demo first.
+
 ## 1.9.1
 
 - Review links: the link is claimed first, then the review saved (and the link handed back if saving

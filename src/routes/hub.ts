@@ -191,6 +191,19 @@ hub.post('/owner', async (c) => {
   return c.json({ url: `${storeOrigin(c)}/admin/reset?token=${token}`, expiresAt });
 });
 
+/**
+ * Deletes up to 1,000 of the store's photos and files (its R2 bucket), for the hub's Delete store.
+ * The hub calls it until `left` is 0. Body must be { confirm: 'wipe' }.
+ */
+hub.post('/wipe-media', async (c) => {
+  const b = (await c.req.json().catch(() => ({}))) as { confirm?: unknown };
+  if (b.confirm !== 'wipe') return c.json({ error: 'confirm' }, 400);
+  const page = await c.env.MEDIA.list({ limit: 1000 });
+  const keys = page.objects.map((o) => o.key);
+  if (keys.length) await c.env.MEDIA.delete(keys);
+  return c.json({ deleted: keys.length, left: page.truncated ? 1 : 0 });
+});
+
 /** The daily jobs, for stores the hub hosts (they have no cron of their own). */
 hub.post('/daily', async (c) => {
   const r = await runDaily(c.env);

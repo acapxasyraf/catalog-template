@@ -56,6 +56,19 @@ const OWNER = { email: 'Aminah@Example.com', name: 'Aminah Yusof', storeName: 'K
     ok(done.status === 409 && done.json.error === 'owner_exists', 'Once the owner has a password, the hub cannot make another');
     ok((await signed('POST', '/api/hub/owner', { ...OWNER, email: 'other@example.com' })).status === 409, 'Nor a second owner');
 
+    log('# Photos removed by the store itself (Delete store)');
+    const fs = require('fs');
+    const tmp = require('os').tmpdir() + '/wipe-test.jpg';
+    fs.writeFileSync(tmp, 'not really a photo');
+    for (const k of ['products/aa/1.jpg', 'products/bb/2.jpg', 'logo/x.png']) execSync(`npx wrangler r2 object put catalog-media/${k} --file ${tmp} --local`, { cwd: __dirname + '/..', stdio: 'ignore' });
+    const noConfirm = await signed('POST', '/api/hub/wipe-media', {});
+    ok(noConfirm.status === 400, 'Wiping photos needs confirm: wipe');
+    const wipe = await signed('POST', '/api/hub/wipe-media', { confirm: 'wipe' });
+    ok(wipe.status === 200 && wipe.json.deleted === 3 && wipe.json.left === 0, 'The store deletes its photos (keys with /): ' + JSON.stringify(wipe.json));
+    let gone = true;
+    try { execSync('npx wrangler r2 object get catalog-media/products/aa/1.jpg --local --pipe', { cwd: __dirname + '/..', stdio: 'pipe' }); gone = false; } catch { /* not found */ }
+    ok(gone, 'Nothing is left in the bucket');
+
     log('# Daily jobs from the hub');
     sql("INSERT INTO visitor_days (day, visitor) VALUES (date('now', '-60 days'), 'old-visitor')");
     const daily = await signed('POST', '/api/hub/daily', {});

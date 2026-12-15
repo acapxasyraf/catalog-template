@@ -108,3 +108,12 @@ keeping every store's data in a shared database. Updates would then reach every 
 no per-store repositories or pull requests. The trade-offs: every query and upload must be scoped to
 a store, one bad release affects every store at the same time, and all stores share the free-plan
 limits. That is a larger change and is not built.
+
+## Releases for the hub's hosted stores
+
+Stores that the hub creates itself (self-serve sign-ups) are not separate repositories: the hub deploys
+them from a **release**, one build of this template. `node scripts/release.mjs` writes it
+(`dist/release.json`: the bundled Worker, everything in `public/` and every migration). Pushing a tag
+such as `v1.9.2` runs `.github/workflows/release.yml`, which builds it and uploads it to the hub
+(`HUB_URL` variable, `HUB_RELEASE_KEY` secret = the hub's `RELEASE_KEY`). The hub lists it under
+**Releases** and rolls it out to its stores, demo first.

@@ -1043,6 +1043,7 @@ const ACTIVITY: Record<string, string> = {
   password_reset: msg('New password set with a reset link'),
   reset_requested: msg('Asked for a password reset'),
   reset_link: msg('Support created a password reset link'),
+  store_created: msg('The store was created'),
   support_access_on: msg('Support access turned on'),
   support_access_off: msg('Support access turned off'),
   listing_created: msg('Added'),

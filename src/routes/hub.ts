@@ -11,7 +11,12 @@ import { meterLabel } from '../views/admin/layout';
 import { tr } from '../lib/i18n';
 import { FEATURE_KEYS, normalizeFeatures } from '../lib/team';
 import { reviewStats } from '../lib/reviews';
+import { getSettings, saveSettings } from '../lib/settings';
 import { saveFeatures } from '../lib/settings';
+import { KIND_IDS, type KindId } from '../lib/kinds';
+import { PRESETS, normalizeAppearance } from '../lib/appearance';
+import { STARTERS } from '../lib/starters';
+import { runDaily } from '../lib/daily';
 
 /**
  * The hub's view of this store (template 1.5). Every request is signed with HUB_SECRET, the key
@@ -127,6 +132,83 @@ const byOf = async (c: Context<AppEnv>) => {
   const body = (await c.req.json().catch(() => ({}))) as { by?: unknown; request?: unknown };
   return { by: String(body.by ?? 'support').slice(0, 120), request: Number(body.request) || null };
 };
+
+/**
+ * A store the hub has just created (self-serve, template 1.10): its owner, with starter content for
+ * its type of listings. Answers a one-time link (24 hours) for the owner to set their password.
+ * Asked again before the owner has set a password (the hub retrying): a fresh link, nothing added
+ * twice. Once the store has an owner who has signed in: 409 owner_exists.
+ */
+hub.post('/owner', async (c) => {
+  const db = c.env.DB;
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const str = (k: string, max: number) => String(b[k] ?? '').trim().slice(0, max);
+  const email = str('email', 200).toLowerCase();
+  const name = str('name', 120);
+  const storeName = str('storeName', 120);
+  const whatsapp = str('whatsapp', 30);
+  const language = b.language === 'ms' ? 'ms' : 'en';
+  const kind = (KIND_IDS as string[]).includes(String(b.kind)) ? (String(b.kind) as KindId) : null;
+  const by = str('by', 120) || 'support';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return c.json({ error: 'email' }, 400);
+  if (!storeName) return c.json({ error: 'storeName' }, 400);
+  if (!kind) return c.json({ error: 'kind' }, 400);
+
+  const owners = (await db.prepare("SELECT id, email, password_hash FROM admin_users WHERE role = 'owner'").all<{ id: number; email: string; password_hash: string }>()).results;
+  let userId: number;
+  if (owners.length) {
+    const same = owners.length === 1 && owners[0].email === email && owners[0].password_hash === '!';
+    if (!same) return c.json({ error: 'owner_exists' }, 409);
+    userId = owners[0].id;
+  } else {
+    const s = await getSettings(db);
+    const starter = STARTERS[kind];
+    const preset = PRESETS.find((p) => p.id === starter.preset);
+    s.storeName = storeName;
+    s.ownerName = name;
+    s.whatsapp = whatsapp;
+    s.contactMethods = { ...s.contactMethods, whatsapp: true };
+    s.language = language;
+    s.adminLanguage = language;
+    s.defaultKind = kind;
+    s.itemSingular = starter.words.singular;
+    s.itemPlural = starter.words.plural;
+    s.itemSingularMs = starter.words.singularMs;
+    s.itemPluralMs = starter.words.pluralMs;
+    if (preset) s.appearance = normalizeAppearance({ ...s.appearance, ...preset.set });
+    await saveSettings(db, s);
+    const created = await db.prepare("INSERT INTO admin_users (email, password_hash, role) VALUES (?, '!', 'owner')").bind(email).run();
+    userId = Number(created.meta.last_row_id);
+    await db.batch([
+      ...starter.categories.map((cat, i) =>
+        db.prepare('INSERT INTO categories (name, slug, sort, kind) VALUES (?, ?, ?, ?) ON CONFLICT(slug) DO NOTHING').bind(language === 'ms' ? cat.ms : cat.en, cat.slug, i + 1, kind),
+      ),
+      logActivity(db, 'support', 'store_created', `${storeName} · ${by}`),
+    ]);
+  }
+  const { token, expiresAt } = await oneTimeLink(db, userId, 'reset', by, RESET_LINK_HOURS * 3600);
+  await db.prepare("DELETE FROM login_tokens WHERE kind = 'reset' AND user_id = ? AND id <> ?").bind(userId, await sha256(token)).run();
+  return c.json({ url: `${storeOrigin(c)}/admin/reset?token=${token}`, expiresAt });
+});
+
+/**
+ * Deletes up to 1,000 of the store's photos and files (its R2 bucket), for the hub's Delete store.
+ * The hub calls it until `left` is 0. Body must be { confirm: 'wipe' }.
+ */
+hub.post('/wipe-media', async (c) => {
+  const b = (await c.req.json().catch(() => ({}))) as { confirm?: unknown };
+  if (b.confirm !== 'wipe') return c.json({ error: 'confirm' }, 400);
+  const page = await c.env.MEDIA.list({ limit: 1000 });
+  const keys = page.objects.map((o) => o.key);
+  if (keys.length) await c.env.MEDIA.delete(keys);
+  return c.json({ deleted: keys.length, left: page.truncated ? 1 : 0 });
+});
+
+/** The daily jobs, for stores the hub hosts (they have no cron of their own). */
+hub.post('/daily', async (c) => {
+  const r = await runDaily(c.env);
+  return c.json(r, r.ok ? 200 : 500);
+});
 
 /** A one-time link that signs the hub user in to this admin for two hours. The owner can switch this off. */
 hub.post('/login-link', async (c) => {

@@ -6,11 +6,11 @@ import { slugify } from './util';
  * role 'sales' and a team_members row that says what each of them may see and do.
  */
 
-/** Features the hub switches on per store: Sales team (1.8) and Reviews (1.9). */
+/** Features the hub switches on per store: Sales team (1.8), Reviews (1.9) and AI assistant (1.12). */
 export type FeatureState = { on: boolean; max: number | null };
-export type Features = { team: FeatureState; reviews: FeatureState };
-export const FEATURE_KEYS = ['team', 'reviews'] as const;
-export const DEFAULT_FEATURES: Features = { team: { on: false, max: null }, reviews: { on: false, max: null } };
+export type Features = { team: FeatureState; reviews: FeatureState; assistant: FeatureState };
+export const FEATURE_KEYS = ['team', 'reviews', 'assistant'] as const;
+export const DEFAULT_FEATURES: Features = { team: { on: false, max: null }, reviews: { on: false, max: null }, assistant: { on: false, max: null } };
 
 function featureState(x: { on?: unknown; max?: unknown } | undefined, hasMax: boolean): FeatureState {
   const max = Math.floor(Number(x?.max));
@@ -18,26 +18,28 @@ function featureState(x: { on?: unknown; max?: unknown } | undefined, hasMax: bo
 }
 
 export function normalizeFeatures(v: unknown): Features {
-  const f = (v ?? {}) as { team?: { on?: unknown; max?: unknown }; reviews?: { on?: unknown } };
-  return { team: featureState(f.team, true), reviews: featureState(f.reviews, false) };
+  const f = (v ?? {}) as { team?: { on?: unknown; max?: unknown }; reviews?: { on?: unknown }; assistant?: { on?: unknown } };
+  return { team: featureState(f.team, true), reviews: featureState(f.reviews, false), assistant: featureState(f.assistant, false) };
 }
 
 /** The feature works only while the hub switched it on and the store is still connected to the hub. */
 export const teamOn = (env: Pick<Env, 'HUB_SECRET'>, s: Pick<Settings, 'features'>) => !!env.HUB_SECRET && s.features.team.on;
 
 export type LeadsPerm = 'none' | 'own' | 'all';
-export type Perms = { hidden: boolean; lowest: boolean; notes: boolean; leads: LeadsPerm; edit: boolean };
-export const DEFAULT_PERMS: Perms = { hidden: true, lowest: false, notes: false, leads: 'own', edit: false };
+/** assistant (1.12): may connect an AI app to the store (off until the owner allows it). */
+export type Perms = { hidden: boolean; lowest: boolean; notes: boolean; leads: LeadsPerm; edit: boolean; assistant: boolean };
+export const DEFAULT_PERMS: Perms = { hidden: true, lowest: false, notes: false, leads: 'own', edit: false, assistant: false };
 
 export function normalizePerms(v: unknown): Perms {
   const p = (v ?? {}) as Partial<Record<keyof Perms, unknown>>;
-  const bool = (k: 'hidden' | 'lowest' | 'notes' | 'edit') => (typeof p[k] === 'boolean' ? (p[k] as boolean) : DEFAULT_PERMS[k]);
+  const bool = (k: 'hidden' | 'lowest' | 'notes' | 'edit' | 'assistant') => (typeof p[k] === 'boolean' ? (p[k] as boolean) : DEFAULT_PERMS[k]);
   return {
     hidden: bool('hidden'),
     lowest: bool('lowest'),
     notes: bool('notes'),
     leads: p.leads === 'none' || p.leads === 'own' || p.leads === 'all' ? p.leads : DEFAULT_PERMS.leads,
     edit: bool('edit'),
+    assistant: bool('assistant'),
   };
 }
 

@@ -10,6 +10,10 @@
 //   node scripts/deploy.mjs --dry-run  build only, show the config that would be used
 //   node scripts/deploy.mjs --config-only  only write wrangler.deploy.json (for other wrangler commands)
 //
+// AI assistant (template 1.12): the store needs a KV namespace for sign-ins. Set KV_NAMESPACE_ID, or
+// let the deploy find or create one named "<worker>-oauth". Without it the store works and the
+// assistant stays unavailable.
+//
 // With HUB_URL (store.config.json or environment) and HUB_REGISTER_KEY (environment only, the hub's
 // REGISTER_KEY secret), each deploy also adds the store to the hub: it creates a new key for the
 // store, saves it as the HUB_SECRET secret and sends it to the hub with the store's address.
@@ -62,6 +66,9 @@ if (store.D1_DATABASE_NAME) db.database_name = store.D1_DATABASE_NAME;
 if (store.D1_DATABASE_ID) db.database_id = store.D1_DATABASE_ID;
 const media = cfg.r2_buckets.find((b) => b.binding === 'MEDIA');
 if (store.R2_BUCKET) media.bucket_name = store.R2_BUCKET;
+const oauthKv = cfg.kv_namespaces.find((k) => k.binding === 'OAUTH_KV');
+const kvId = pick('KV_NAMESPACE_ID');
+if (kvId) oauthKv.id = kvId;
 if (customDomain) {
   cfg.routes = [{ pattern: customDomain, custom_domain: true }];
   cfg.vars = { ...cfg.vars, PUBLIC_HOST: customDomain };
@@ -86,11 +93,34 @@ if (configOnly) {
 } else if (dryRun) {
   wrangler('deploy', '--dry-run', '--outdir', '.wrangler/dry-run');
 } else {
+  if (!kvId) ensureKv();
   // Only migrations this database has not run yet are applied, so this is safe on every deploy.
   wrangler('d1', 'migrations', 'apply', 'DB', '--remote');
   const log = execFileSync('npx', ['wrangler', 'deploy', '--config', out], { stdio: ['inherit', 'pipe', 'inherit'] }).toString();
   process.stdout.write(log);
   if (hubUrl) await registerWithHub(log);
+}
+
+/**
+ * Finds or creates the "<worker>-oauth" KV namespace and writes its id into wrangler.deploy.json.
+ * On failure the binding is left out: the store deploys and the assistant stays unavailable.
+ */
+function ensureKv() {
+  const title = `${cfg.name}-oauth`;
+  const run = (...args) => execFileSync('npx', ['wrangler', ...args], { stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+  try {
+    let id = JSON.parse(run('kv', 'namespace', 'list')).find((n) => n.title === title)?.id;
+    if (!id) {
+      id = (run('kv', 'namespace', 'create', title).match(/[0-9a-f]{32}/) || [])[0];
+      if (!id) throw new Error('no id in the output');
+      console.log(`KV: created namespace "${title}" (${id}).`);
+    }
+    oauthKv.id = id;
+  } catch (e) {
+    console.log(`KV: could not find or create "${title}" (${e.message.split('\n')[0]}). Deploying without the AI assistant's storage.`);
+    cfg.kv_namespaces = cfg.kv_namespaces.filter((k) => k !== oauthKv);
+  }
+  writeFileSync(out, JSON.stringify(cfg, null, 2) + '\n');
 }
 
 /** Adds (or updates) this store in the hub. A failure here never fails the deploy. */

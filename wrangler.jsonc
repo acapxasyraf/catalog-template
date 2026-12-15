@@ -18,6 +18,8 @@
     }
   ],
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "catalog-media" }],
+  // AI assistant (template 1.12): the OAuth library's storage. scripts/deploy.mjs creates "<worker>-oauth".
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "00000000000000000000000000000000" }],
   "vars": { "PAGE_SIZE": "24" },
   // Daily free-tier usage check, 02:17 UTC (10:17 in Malaysia). Free plans allow up to 5 cron triggers.
   "triggers": { "crons": ["17 2 * * *"] }

@@ -14,6 +14,9 @@ import { countView, shouldCount } from './lib/visits';
 import { site } from './routes/site';
 import { MessagePage } from './views/site/about';
 import { reviewSummary, reviewsPublic } from './lib/reviews';
+import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
+import { assistantOn, isAssistantPath, oauthOptions } from './lib/assistant';
+import { mcpHandler } from './lib/mcp';
 
 const app = new Hono<AppEnv>();
 
@@ -34,7 +37,8 @@ app.use('*', async (c, next) => {
   if (!path.startsWith('/media/') && !path.startsWith('/ph/')) {
     const s = await getSettings(c.env.DB);
     const asked = c.req.header(LANG_HEADER);
-    const sitePage = !path.startsWith('/admin') && !path.startsWith('/api');
+    // The AI assistant's sign-in page (/authorize) is an admin page.
+    const sitePage = !path.startsWith('/admin') && !path.startsWith('/api') && path !== '/authorize';
     // /ms/… for the main language, a switched-off second language, or a prefixed admin address: drop the prefix.
     if (isLang(asked) && (asked === s.language || !s.languageSwitch || !sitePage) && (c.req.method === 'GET' || c.req.method === 'HEAD')) {
       const to = new URL(c.req.url);
@@ -114,8 +118,29 @@ function withLanguage(req: Request): Request {
   return new Request(url, { method: req.method, headers, body: req.body, redirect: 'manual' });
 }
 
+const appFetch = (req: Request, env: AppEnv['Bindings'], ctx: ExecutionContext) => app.fetch(withLanguage(req), env, ctx);
+
+/**
+ * AI assistant (template 1.12): the OAuth library answers /mcp (with a valid token), /oauth/token,
+ * /register and its /.well-known documents, and passes /authorize (and everything else) to the app.
+ * While the feature is off these addresses go straight to the app, which answers 404.
+ */
+const providers = new Map<string, OAuthProvider<AppEnv['Bindings']>>();
+function oauthFor(origin: string) {
+  let p = providers.get(origin);
+  if (!p) {
+    p = new OAuthProvider<AppEnv['Bindings']>(oauthOptions(origin, { apiHandler: mcpHandler, defaultHandler: { fetch: appFetch as any } }));
+    if (providers.size < 8) providers.set(origin, p);
+  }
+  return p;
+}
+
 export default {
-  fetch: (req: Request, env: AppEnv['Bindings'], ctx: ExecutionContext) => app.fetch(withLanguage(req), env, ctx),
+  fetch: async (req: Request, env: AppEnv['Bindings'], ctx: ExecutionContext) => {
+    const url = new URL(req.url);
+    if (isAssistantPath(url.pathname) && assistantOn(env, await getSettings(env.DB))) return oauthFor(url.origin).fetch(req, env, ctx);
+    return appFetch(req, env, ctx);
+  },
   // Daily free-tier check and clean-up of old visit and activity rows (see "triggers" in wrangler.jsonc).
   // Stores the hub hosts have no cron of their own: the hub calls POST /api/hub/daily instead.
   scheduled: (_event: ScheduledController, env: AppEnv['Bindings'], ctx: ExecutionContext) => {

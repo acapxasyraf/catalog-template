@@ -20,6 +20,10 @@ export type Env = {
   /** The hub that watches this store (template 1.5): its address, and this store's own key, shared with the hub. */
   HUB_URL?: string;
   HUB_SECRET?: string;
+  /** AI assistant (template 1.12): the OAuth library's storage (sign-ins, tokens, connected apps). */
+  OAUTH_KV?: KVNamespace;
+  /** Set by the OAuth library on requests it passes on (see src/lib/assistant.ts). */
+  OAUTH_PROVIDER?: import('@cloudflare/workers-oauth-provider').OAuthHelpers;
 };
 
 export type ContactMethod = 'whatsapp' | 'call' | 'sms' | 'email';
@@ -168,7 +172,7 @@ export const DEFAULT_SETTINGS: Settings = {
   watermark: { enabled: false, mode: 'text', position: 'br', text: '' },
   usageGuard: true,
   supportAccess: true,
-  features: { team: { on: false, max: null }, reviews: { on: false, max: null } },
+  features: { team: { on: false, max: null }, reviews: { on: false, max: null }, assistant: { on: false, max: null } },
   reviews: { show: true, auto: false, average: true, open: false },
   appearance: DEFAULT_APPEARANCE,
   defaultKind: 'general',

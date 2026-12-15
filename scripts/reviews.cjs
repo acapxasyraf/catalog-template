@@ -459,6 +459,86 @@ sections.guide = async () => {
   sql(`UPDATE settings SET value = json_set(value, '$.adminLanguage', 'en') WHERE key = 'store'`);
 };
 
+sections.fixes = async (browser) => {
+  log('# 1.9.1 fixes');
+  const o = state.owner;
+  const form = (ua, extra = {}) => ({ method: 'POST', headers: { origin: BASE, 'user-agent': ua, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ rating: '4', name: 'Racer', ...extra }) });
+  const newToken = async () => (await (await post(o, '/admin/reviews/link', {})).text()).match(/\/r\/([A-Za-z0-9_-]+)/)[1];
+
+  // The service worker never keeps a review-link page (it is no-store).
+  const sctx = await browser.newContext({ userAgent: PHONE });
+  const sp = await sctx.newPage();
+  await sp.goto(BASE + '/');
+  await sp.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 15000 }).catch(() => null);
+  if (!(await sp.evaluate(() => !!navigator.serviceWorker.controller))) await sp.reload();
+  await sp.goto(BASE + '/about');
+  await sp.goto(BASE + '/r/' + (await newToken()));
+  await sp.waitForTimeout(800);
+  const cached = await sp.evaluate(async () => { const out = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) out.push(new URL(r.url).pathname); return out; });
+  ok(cached.includes('/about') && !cached.some((p) => p.startsWith('/r/')), 'Service worker keeps pages but never a review link: ' + cached.filter((p) => p.startsWith('/r/')).join(','));
+  await sctx.close();
+
+  // Two submits of one link at the same moment: one review.
+  const token = await newToken();
+  const racers = await Promise.all([1, 2, 3, 4].map((i) => fetch(BASE + '/r/' + token, form(PHONE.replace('17_0', `13_${i}`), { name: 'Link racer' }))));
+  ok(racers.filter((r) => r.status === 200).length === 1 && rows("SELECT COUNT(*) AS n FROM reviews WHERE name = 'Link racer'")[0].n === 1, 'Same link sent four times at once: one review');
+  ok(rows(`SELECT review_id FROM review_links WHERE review_id = (SELECT id FROM reviews WHERE name = 'Link racer')`).length === 1, 'The used link points at its review');
+
+  // Open form: limits hold when posts arrive together, and the day is Malaysia's.
+  await post(o, '/admin/reviews/settings', { show: '1', average: '1', open: '1' });
+  const same = await Promise.all([1, 2, 3, 4, 5].map(() => fetch(BASE + '/reviews', form(PHONE.replace('17_0', '12_9'), { name: 'Same visitor' }))));
+  ok(rows("SELECT COUNT(*) AS n FROM reviews WHERE name = 'Same visitor'")[0].n === 1 && same.filter((r) => r.status === 200).length === 1, 'One visitor posting five times at once: one review');
+  const myStart = new Date(Date.UTC(...(() => { const m = new Date(Date.now() + 8 * 3600e3); return [m.getUTCFullYear(), m.getUTCMonth(), m.getUTCDate()]; })()) - 8 * 3600e3);
+  const early = new Date(myStart.getTime() + 60e3).toISOString().slice(0, 19) + 'Z';
+  const already = rows(`SELECT COUNT(*) AS n FROM reviews WHERE source = 'open' AND created_at >= '${myStart.toISOString().slice(0, 19)}Z'`)[0].n;
+  sql(`INSERT INTO reviews (rating, name, source, status, visitor, created_at) SELECT 3, 'Filler', 'open', 'waiting', 'f' || value, '${early}' FROM json_each('[${Array.from({ length: Math.max(0, 18 - already) }, (_, i) => i + 1).join(',')}]')`);
+  const burst = await Promise.all([1, 2, 3, 4, 5].map((i) => fetch(BASE + '/reviews', form(PHONE.replace('17_0', `11_${i}`), { name: 'Burst' }))));
+  const today = rows(`SELECT COUNT(*) AS n FROM reviews WHERE source = 'open' AND created_at >= '${myStart.toISOString().slice(0, 19)}Z'`)[0].n;
+  ok(today === 20 && burst.filter((r) => r.status === 429).length === 3, `Daily cap holds under a burst, counted from midnight in Malaysia (${today} today)`);
+  sql("DELETE FROM reviews WHERE name IN ('Filler', 'Burst', 'Same visitor')");
+  await post(o, '/admin/reviews/settings', { show: '1', average: '1' });
+
+  // Unused links: paged like reviews, and old used, cancelled or expired links are cleared out.
+  const old = Math.floor(Date.now() / 1000) - 40 * 86400;
+  sql(`INSERT INTO review_links (id, expires_at, created_at, cancelled_at) VALUES ('old-cancelled', ${old + 86400 * 60}, '2020-01-01T00:00:00Z', '${new Date(Date.now() - 40 * 86400e3).toISOString().slice(0, 19)}Z')`);
+  sql(`INSERT INTO review_links (id, expires_at, created_at) VALUES ('old-expired', ${old}, '2020-01-01T00:00:00Z')`);
+  sql(`INSERT INTO review_links (id, expires_at, created_at, used_at) VALUES ('old-used', ${old + 86400 * 60}, '2020-01-01T00:00:00Z', '${new Date(Date.now() - 40 * 86400e3).toISOString().slice(0, 19)}Z')`);
+  sql(`INSERT INTO review_links (id, expires_at, created_at, cancelled_at) VALUES ('new-cancelled', ${old + 86400 * 90}, '2026-01-01T00:00:00Z', '${new Date(Date.now() - 86400e3).toISOString().slice(0, 19)}Z')`);
+  sql(`INSERT INTO review_links (id, expires_at) SELECT 'bulk-' || value, ${Math.floor(Date.now() / 1000) + 86400} FROM json_each('[${Array.from({ length: 25 }, (_, i) => i + 1).join(',')}]')`);
+  await newToken();
+  const left = rows("SELECT id FROM review_links WHERE id IN ('old-cancelled', 'old-expired', 'old-used', 'new-cancelled')").map((r) => r.id);
+  ok(left.length === 1 && left[0] === 'new-cancelled', 'Links used, cancelled or expired over 30 days ago are cleared: ' + left.join(','));
+  const unused = rows(`SELECT COUNT(*) AS n FROM review_links WHERE used_at IS NULL AND cancelled_at IS NULL AND expires_at > ${Math.floor(Date.now() / 1000)}`)[0].n;
+  await o.goto(BASE + '/admin/reviews?f=links');
+  const p1 = await o.locator('.review-links li').count();
+  await o.goto(BASE + '/admin/reviews?f=links&page=2');
+  const p2 = await o.locator('.review-links li').count();
+  ok(p1 === 20 && p2 === Math.min(20, unused - 20), `Unused links are paged 20 at a time (${p1} + ${p2} of ${unused})`);
+  sql("DELETE FROM review_links WHERE id LIKE 'bulk-%'");
+
+  // A salesperson's panel follows "Show reviews on the site".
+  const a = await signIn(await browser.newContext(), ALI);
+  await a.goto(BASE + '/admin');
+  const before = await a.isVisible('[data-my-reviews]');
+  await post(o, '/admin/reviews/settings', { average: '1' });
+  await a.goto(BASE + '/admin');
+  ok(before && !(await a.isVisible('[data-my-reviews]')), 'Show off: the salesperson panel goes too');
+  await post(o, '/admin/reviews/settings', { show: '1', average: '1' });
+
+  // Half stars, and "1 review" on the owner's page.
+  sql("UPDATE reviews SET status = 'hidden'");
+  const two = rows('SELECT id FROM reviews ORDER BY id LIMIT 2').map((r) => r.id);
+  sql(`UPDATE reviews SET status = 'shown', rating = CASE id WHEN ${two[0]} THEN 4 ELSE 5 END WHERE id IN (${two.join(',')})`);
+  await o.goto(BASE + '/reviews');
+  const stars = await o.locator('[data-review-score] .stars').first();
+  ok((await stars.getAttribute('aria-label')).startsWith('4.5') && (await stars.locator('.star-half').count()) === 1 && (await stars.evaluate((e) => e.firstChild.textContent)) === '★★★★', 'An average of 4.5 shows four and a half stars');
+  sql(`DELETE FROM reviews WHERE id <> ${two[0]}`);
+  sql(`UPDATE reviews SET status = 'shown' WHERE id = ${two[0]}`);
+  await o.goto(BASE + '/admin/reviews?f=shown');
+  const avg = await o.textContent('[data-review-averages]');
+  ok(avg.includes('Average 4.0 from 1 review') && avg.includes('4.0 from 1 review on the site') && !avg.includes('1 reviews') && !avg.includes('the 1 on'), 'Owner averages say “1 review”: ' + avg.replace(/\s+/g, ' ').trim());
+};
+
 (async () => {
   const browser = await chromium.launch();
   const only = process.argv.slice(2);

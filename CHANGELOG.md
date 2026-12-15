@@ -2,6 +2,19 @@
 
 Template releases. Stores see their version on the admin Account page.
 
+## 1.9.1
+
+- Review links: the link is claimed first, then the review saved (and the link handed back if saving
+  fails), so a link sent twice at once still makes one review.
+- Open review form: both limits (one per visitor a day, 20 per store a day) are checked in the same
+  step that saves, so posts arriving together cannot go past them, and the day now starts at
+  midnight Malaysia time instead of 08:00.
+- Averages show half stars (4.5 shows four and a half). The owner's Reviews page says “1 review”.
+- Links not used yet are paged 20 at a time with the full count, and links used, cancelled or
+  expired more than 30 days ago are cleared when a new link is made.
+- A salesperson's “Your reviews” panel is hidden while the owner has “Show reviews on the site” off.
+- The service worker no longer keeps pages marked `no-store`, such as one-time review links.
+
 ## 1.9.0
 
 - Reviews, switched on per store from the hub (off until then). The owner asks a buyer for a review

@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { logActivity } from '../lib/activity';
-import { cancelReviewLink, createReviewLink, listReviews, markSeen, normalizeReviewSettings, reviewOverview, reviewsOn, unusedLinks, type LinkTarget, type ReviewFilter } from '../lib/reviews';
+import { cancelReviewLink, createReviewLink, listReviews, markSeen, normalizeReviewSettings, reviewOverview, reviewsOn, unusedLinks, type LinkRow, type LinkTarget, type ReviewFilter, type ReviewRow } from '../lib/reviews';
 import { saveReviewSettings } from '../lib/settings';
 import { msg, tr } from '../lib/i18n';
 import type { AppEnv } from '../lib/types';
@@ -37,15 +37,14 @@ reviews.get('/', async (c) => {
   const asked = c.req.query('f') as ReviewFilter | undefined;
   const filter: ReviewFilter = asked && ['waiting', 'shown', 'hidden', 'links'].includes(asked) ? asked : overview.waiting ? 'waiting' : 'shown';
   const page = Math.max(1, Math.floor(Number(c.req.query('page')) || 1));
-  const [list, links, products] = await Promise.all([
-    filter === 'links' ? Promise.resolve({ items: [], total: 0 }) : listReviews(db, filter, page),
-    filter === 'links' ? unusedLinks(db) : Promise.resolve([]),
+  const [list, products] = await Promise.all([
+    filter === 'links' ? unusedLinks(db, page) : listReviews(db, filter, page),
     db.prepare('SELECT id, title FROM products ORDER BY title COLLATE NOCASE LIMIT 1000').all<{ id: number; title: string }>().then((r) => r.results),
   ]);
   // What the owner sees now stops counting as new (after this page has shown them as new once).
-  await markSeen(db, list.items.filter((x) => !x.seen_at).map((x) => x.id));
+  if (filter !== 'links') await markSeen(db, (list.items as ReviewRow[]).filter((x) => !x.seen_at).map((x) => x.id));
   const n = c.req.query('n') ?? '';
-  return c.html(<ReviewsAdminPage s={s} v={{ filter, overview, items: list.items, total: list.total, page, links, products, url }} notice={NOTICES[n] ? t(NOTICES[n]) : undefined} />);
+  return c.html(<ReviewsAdminPage s={s} v={{ filter, overview, items: filter === 'links' ? [] : (list.items as ReviewRow[]), total: list.total, page, links: filter === 'links' ? (list.items as LinkRow[]) : [], products, url }} notice={NOTICES[n] ? t(NOTICES[n]) : undefined} />);
 });
 
 reviews.post('/settings', async (c) => {

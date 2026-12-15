@@ -673,6 +673,8 @@ img.fade.is-in { opacity: 1; }
 .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 .stars { color: #E0A100; letter-spacing: 1px; white-space: nowrap; }
 .stars-off { color: var(--line-2); }
+.star-half { background: linear-gradient(90deg, #E0A100 50%, var(--line-2) 50%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+@media (forced-colors: active) { .star-half { color: CanvasText; background: none; } }
 .review-score { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 14px; font-weight: 600; color: var(--ink); text-decoration: none; }
 a.review-score:hover span:last-child { text-decoration: underline; }
 .reviews-page { max-width: 860px; margin: 0 auto; padding: 28px 16px 48px; }

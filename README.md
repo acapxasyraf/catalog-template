@@ -333,20 +333,20 @@ When it is on, the owner gets **Reviews** in the admin menu, with a count of new
 **Asking for a review.** **Ask for a review** is on each enquiry, each listing's edit page, and the
 Reviews page (about a listing or the store in general). It makes a link (`/r/<token>`) that works
 once, for 60 days, and is shown only then: send it on WhatsApp with the button or copy it. Only a
-hash of the token is stored. A link made from a salesperson's lead, or by the salesperson (from
+hash of the token is stored; links used, cancelled or expired more than 30 days ago are cleared. A link made from a salesperson's lead, or by the salesperson (from
 Stock or Leads), credits that salesperson.
 
 **The buyer** opens the link and gives 1 to 5 stars, an optional comment (up to 1,000
 characters), the name to show (up to 60) and an optional private note that only the owner sees.
 
-**Owner, on the Reviews page:** tabs Waiting, On the site, Hidden and Links not used yet; show,
+**Owner, on the Reviews page:** tabs Waiting, On the site, Hidden and Links not used yet (20 a page); show,
 hide, reply in public, or delete; averages of all reviews and of the ones on the site. Settings:
 - Show reviews on the site (on by default). Off: no reviews anywhere on the site.
 - Show reviews from links straight away (off by default: every review waits for the owner).
 - Show the star average and how many reviews (on by default).
 - Let anyone write a review on `/reviews` (off by default). These are marked “Unverified”, always
-  wait for the owner, and are limited to one per visitor a day and 20 per store a day; bots are
-  refused.
+  wait for the owner, and are limited to one per visitor a day and 20 per store a day (days start at midnight Malaysia
+  time); bots and posts from other websites are refused.
 
 **On the site** (shown reviews only): `/reviews`, a Reviews section on the home page (move or hide
 it in Appearance), the average on the About page, a
@@ -354,7 +354,7 @@ link with the count in the footer, and a listing's reviews under it. A review sh
 never leave the admin. There is no review structured data for search engines (Google does not show
 stars for reviews a business collects about itself).
 
-**Salespeople** see their own reviews that are on the site, and their average, on their Overview.
+**Salespeople** see their own reviews that are on the site, and their average, on their Overview (while the site shows reviews).
 
 ## CSV format
 

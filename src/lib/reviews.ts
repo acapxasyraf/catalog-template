@@ -40,6 +40,7 @@ export async function reviewStats(db: D1Database) {
 }
 
 export const LINK_DAYS = 60;
+const PURGE_DAYS = 30;
 
 export type LinkTarget = { productId: number | null; enquiryId: number | null; memberId: number | null };
 
@@ -54,6 +55,12 @@ export async function createReviewLink(db: D1Database, target: LinkTarget, userI
   if (target.enquiryId) {
     stmts.push(db.prepare("UPDATE review_links SET cancelled_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE enquiry_id = ? AND used_at IS NULL AND cancelled_at IS NULL").bind(target.enquiryId));
   }
+  // Links used, cancelled or expired over 30 days ago are no longer needed (reviews keep what they came with).
+  const cutoff = Date.now() - PURGE_DAYS * 86400e3;
+  stmts.push(
+    db.prepare('DELETE FROM review_links WHERE used_at < ?1 OR cancelled_at < ?1 OR expires_at < ?2')
+      .bind(new Date(cutoff).toISOString().slice(0, 19) + 'Z', Math.floor(cutoff / 1000)),
+  );
   stmts.push(
     db.prepare('INSERT INTO review_links (id, product_id, enquiry_id, team_member_id, created_by, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
       .bind(id, target.productId, target.enquiryId, target.memberId, userId, Math.floor(Date.now() / 1000) + LINK_DAYS * 86400),
@@ -123,16 +130,31 @@ export async function openLink(db: D1Database, token: string): Promise<OpenLink 
  */
 export async function addLinkReview(db: D1Database, linkId: string, r: ReviewInput, status: 'waiting' | 'shown', lang: string): Promise<number | null> {
   const now = Math.floor(Date.now() / 1000);
-  const res = await db.batch([
-    db.prepare(
-      `INSERT INTO reviews (product_id, enquiry_id, team_member_id, team_member_name, rating, body, name, private_note, source, status, lang)
-       SELECT (SELECT id FROM products WHERE id = l.product_id), l.enquiry_id, l.team_member_id, COALESCE((SELECT name FROM team_members WHERE id = l.team_member_id), ''),
-              ?, ?, ?, ?, 'link', ?, ?
-         FROM review_links l WHERE l.id = ? AND l.used_at IS NULL AND l.cancelled_at IS NULL AND l.expires_at > ?`,
-    ).bind(r.rating, r.body, r.name, r.note, status, lang, linkId, now),
-    db.prepare("UPDATE review_links SET used_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), review_id = last_insert_rowid() WHERE id = ? AND used_at IS NULL AND changes() = 1").bind(linkId),
-  ]);
-  return res[0].meta.changes === 1 ? Number(res[0].meta.last_row_id) : null;
+  // 1. Claim the link. Only one request can change the row, so only one buyer gets past here.
+  const claim = await db
+    .prepare("UPDATE review_links SET used_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND used_at IS NULL AND cancelled_at IS NULL AND expires_at > ?")
+    .bind(linkId, now)
+    .run();
+  if (claim.meta.changes !== 1) return null;
+  try {
+    // 2. The review, from what the link points at. 3. The link remembers its review.
+    const row = await db
+      .prepare(
+        `INSERT INTO reviews (product_id, enquiry_id, team_member_id, team_member_name, rating, body, name, private_note, source, status, lang)
+         SELECT (SELECT id FROM products WHERE id = l.product_id), l.enquiry_id, l.team_member_id, COALESCE((SELECT name FROM team_members WHERE id = l.team_member_id), ''),
+                ?, ?, ?, ?, 'link', ?, ?
+           FROM review_links l WHERE l.id = ? RETURNING id`,
+      )
+      .bind(r.rating, r.body, r.name, r.note, status, lang, linkId)
+      .first<{ id: number }>();
+    if (!row) throw new Error('review not saved');
+    await db.prepare('UPDATE review_links SET review_id = ? WHERE id = ?').bind(row.id, linkId).run();
+    return row.id;
+  } catch (e) {
+    // Nothing saved: give the buyer their link back.
+    await db.prepare('UPDATE review_links SET used_at = NULL WHERE id = ? AND review_id IS NULL').bind(linkId).run();
+    throw e;
+  }
 }
 
 export type ReviewFilter = 'waiting' | 'shown' | 'hidden' | 'links';
@@ -171,16 +193,20 @@ export async function listReviews(db: D1Database, status: Exclude<ReviewFilter, 
   return { items: rows.results as ReviewRow[], total: (count.results[0] as { n: number }).n };
 }
 
-export async function unusedLinks(db: D1Database): Promise<LinkRow[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT l.id, l.created_at, l.expires_at, p.title, m.name AS member FROM review_links l
-         LEFT JOIN products p ON p.id = l.product_id LEFT JOIN team_members m ON m.id = l.team_member_id
-        WHERE l.used_at IS NULL AND l.cancelled_at IS NULL AND l.expires_at > ? ORDER BY l.created_at DESC LIMIT 200`,
-    )
-    .bind(Math.floor(Date.now() / 1000))
-    .all<LinkRow>();
-  return results;
+export async function unusedLinks(db: D1Database, page = 1): Promise<{ items: LinkRow[]; total: number }> {
+  const now = Math.floor(Date.now() / 1000);
+  const open = 'l.used_at IS NULL AND l.cancelled_at IS NULL AND l.expires_at > ?';
+  const [list, count] = await db.batch([
+    db
+      .prepare(
+        `SELECT l.id, l.created_at, l.expires_at, p.title, m.name AS member FROM review_links l
+           LEFT JOIN products p ON p.id = l.product_id LEFT JOIN team_members m ON m.id = l.team_member_id
+          WHERE ${open} ORDER BY l.created_at DESC, l.rowid DESC LIMIT ? OFFSET ?`,
+      )
+      .bind(now, REVIEWS_PER_PAGE, (page - 1) * REVIEWS_PER_PAGE),
+    db.prepare(`SELECT COUNT(*) AS n FROM review_links l WHERE ${open}`).bind(now),
+  ]);
+  return { items: list.results as LinkRow[], total: (count.results[0] as { n: number }).n };
 }
 
 /** The owner has seen these: they stop counting in the menu. */
@@ -229,17 +255,26 @@ export const OPEN_PER_DAY = 20;
  * A review from the open form on /reviews. Always waits for the owner and is marked unverified.
  * Returns 'saved', 'again' (this visitor already wrote one today) or 'busy' (the store's daily cap).
  */
+/** Stores are in Malaysia (UTC+8, no daylight saving): "today" starts at midnight there. */
+const STORE_OFFSET_MS = 8 * 3600 * 1000;
+/** Today's date in Malaysia, e.g. "2026-12-15" (also the day a visitor id is for). */
+export const storeDay = (now = Date.now()) => new Date(now + STORE_OFFSET_MS).toISOString().slice(0, 10);
+/** When today began in Malaysia, as the UTC timestamps reviews are stored with. */
+export const storeDayStart = (now = Date.now()) => new Date(Date.parse(`${storeDay(now)}T00:00:00Z`) - STORE_OFFSET_MS).toISOString().slice(0, 19) + 'Z';
+
 export async function addOpenReview(db: D1Database, r: ReviewInput, visitor: string, lang: string): Promise<'saved' | 'again' | 'busy'> {
-  const today = new Date().toISOString().slice(0, 10);
-  const counts = await db
-    .prepare("SELECT COALESCE(SUM(visitor = ?), 0) AS mine, COUNT(*) AS all_today FROM reviews WHERE source = 'open' AND created_at >= ?")
-    .bind(visitor, `${today}T00:00:00Z`)
-    .first<{ mine: number; all_today: number }>();
-  if ((counts?.mine ?? 0) > 0) return 'again';
-  if ((counts?.all_today ?? 0) >= OPEN_PER_DAY) return 'busy';
-  await db
-    .prepare("INSERT INTO reviews (rating, body, name, private_note, source, status, lang, visitor) VALUES (?, ?, ?, ?, 'open', 'waiting', ?, ?)")
-    .bind(r.rating, r.body, r.name, r.note, lang, visitor)
+  const since = storeDayStart();
+  // One statement checks both limits and saves, so posts arriving together cannot slip past them.
+  const res = await db
+    .prepare(
+      `INSERT INTO reviews (rating, body, name, private_note, source, status, lang, visitor)
+       SELECT ?, ?, ?, ?, 'open', 'waiting', ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM reviews WHERE source = 'open' AND visitor = ? AND created_at >= ?)
+          AND (SELECT COUNT(*) FROM reviews WHERE source = 'open' AND created_at >= ?) < ?`,
+    )
+    .bind(r.rating, r.body, r.name, r.note, lang, visitor, visitor, since, since, OPEN_PER_DAY)
     .run();
-  return 'saved';
+  if (res.meta.changes === 1) return 'saved';
+  const mine = await db.prepare("SELECT 1 FROM reviews WHERE source = 'open' AND visitor = ? AND created_at >= ?").bind(visitor, since).first();
+  return mine ? 'again' : 'busy';
 }

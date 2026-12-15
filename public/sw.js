@@ -1,5 +1,5 @@
 // Service worker: offline support and fast repeat visits.
-const VERSION = 'v18';
+const VERSION = 'v19';
 const STATIC = `static-${VERSION}`;
 const PAGES = `pages-${VERSION}`;
 const IMAGES = `images-${VERSION}`;
@@ -44,7 +44,8 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok) {
+          // no-store pages (one-time review links) stay off the device.
+          if (res.ok && !/no-store/i.test(res.headers.get('cache-control') || '')) {
             const copy = res.clone();
             caches.open(PAGES).then((c) => c.put(req, copy)).then(() => trim(PAGES, 40));
           }

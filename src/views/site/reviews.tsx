@@ -6,9 +6,15 @@ import { Pagination } from './components';
 import { Layout } from './layout';
 import { ReviewForm, type ReviewDraft, type ReviewErrors } from './review';
 
-export const Stars = ({ n, label }: { n: number; label: string }) => (
-  <span class="stars" role="img" aria-label={label}>{'★★★★★'.slice(0, Math.round(n))}<span class="stars-off">{'★★★★★'.slice(Math.round(n))}</span></span>
-);
+/** Five stars for a rating or an average, to the nearest half star (4.5 shows four and a half). */
+export function Stars({ n, label }: { n: number; label: string }) {
+  const halves = Math.max(0, Math.min(10, Math.round(n * 2)));
+  const full = Math.floor(halves / 2);
+  const half = halves % 2;
+  return (
+    <span class="stars" role="img" aria-label={label}>{'★'.repeat(full)}{half ? <span class="star-half">★</span> : null}<span class="stars-off">{'★'.repeat(5 - full - half)}</span></span>
+  );
+}
 
 /** "★ 4.8 · 12 reviews", when the owner shows the average. */
 export function ReviewScore({ s, average, count, link = false }: { s: Settings; average: number | null; count: number; link?: boolean }) {

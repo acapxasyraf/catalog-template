@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { BOT, visitorId } from '../lib/enquiries';
-import { addLinkReview, addOpenReview, openLink, publicReviews, readReviewForm, reviewsOn, reviewsPublic, type OpenLink } from '../lib/reviews';
+import { addLinkReview, addOpenReview, openLink, publicReviews, readReviewForm, reviewsOn, reviewsPublic, storeDay, type OpenLink } from '../lib/reviews';
 import { OpenReview, ReviewsPage } from '../views/site/reviews';
 import { logActivity } from '../lib/activity';
 import { ReviewLinkFormPage, ReviewThanksPage, type ReviewFor } from '../views/site/review';
@@ -239,7 +239,8 @@ site.post('/reviews', async (c) => {
   };
   if (Object.keys(problems).length) return again(problems, 400);
   const ip = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? 'local';
-  const visitor = await visitorId(db, new Date().toISOString().slice(0, 10), { ip, ua });
+  // The visitor id changes with the store's day, the same day the limits count.
+  const visitor = await visitorId(db, storeDay(), { ip, ua });
   const res = await addOpenReview(db, input, visitor, ui(s).lang);
   if (res === 'again') return again({ form: t('You already wrote a review today. Thank you!') }, 429);
   if (res === 'busy') return again({ form: t('We are getting many reviews today. Please try again tomorrow.') }, 429);

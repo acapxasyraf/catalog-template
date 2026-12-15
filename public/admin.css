@@ -585,6 +585,8 @@ form.inline { display: inline; margin: 0; }
 /* Reviews (template 1.9) */
 .stars { color: #E0A100; letter-spacing: 1px; font-size: 1.05rem; white-space: nowrap; }
 .stars-off { color: var(--line-2); }
+.star-half { background: linear-gradient(90deg, #E0A100 50%, var(--line-2) 50%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+@media (forced-colors: active) { .star-half { color: CanvasText; background: none; } }
 .review-averages { font-weight: 600; margin: 0 0 14px; }
 .review-tabs .stat { padding: 12px 16px; }
 .review-tabs .stat strong { font-size: 1.5rem; }

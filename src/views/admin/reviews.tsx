@@ -81,7 +81,10 @@ export function ReviewsAdminPage({ s, v, notice, error }: { s: Settings; v: Revi
       <p class="muted lead">{t('What buyers say about your store. Every review comes to you first; you choose which ones buyers see.')}</p>
       <p class="review-averages" data-review-averages>
         {o.total
-          ? <>{t('Average {avg} from {n} reviews', { avg: (o.avgAll ?? 0).toFixed(1), n: o.total })}{o.shown ? <> · {t('{avg} from the {n} on the site', { avg: (o.avgShown ?? 0).toFixed(1), n: o.shown })}</> : null}</>
+          ? <>
+              {o.total === 1 ? t('Average {avg} from 1 review', { avg: (o.avgAll ?? 0).toFixed(1) }) : t('Average {avg} from {n} reviews', { avg: (o.avgAll ?? 0).toFixed(1), n: o.total })}
+              {o.shown ? <> · {o.shown === 1 ? t('{avg} from 1 review on the site', { avg: (o.avgShown ?? 0).toFixed(1) }) : t('{avg} from the {n} on the site', { avg: (o.avgShown ?? 0).toFixed(1), n: o.shown })}</> : null}
+            </>
           : t('No reviews yet. Ask a buyer after a sale: the button is on each enquiry and each {one}.', words(s))}
       </p>
 
@@ -123,6 +126,7 @@ export function ReviewsAdminPage({ s, v, notice, error }: { s: Settings; v: Revi
               ))}
             </ul>
           )}
+          <Pagination s={s} page={v.page} pages={Math.max(1, Math.ceil(v.total / REVIEWS_PER_PAGE))} baseUrl={v.url} />
         </section>
       ) : (
         <section class="review-list">

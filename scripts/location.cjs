@@ -160,6 +160,44 @@ sections.seo = async (browser) => {
   await p.context().close();
 };
 
+sections.csv = async (browser) => {
+  log('# CSV');
+  const fs = require('fs');
+  const path = require('path');
+  const o = state.owner;
+  const { A } = state;
+  const csv = await (await o.request.get(BASE + '/admin/products/export.csv')).text();
+  const head = csv.split('\n')[0].split(',');
+  ok(['state', 'town', 'address', 'map_link'].every((c) => head.includes(c)), 'Export has state, town, address and map_link columns');
+  // A row can span several lines (descriptions keep their line breaks): take the text from its slug to the next row's id.
+  const at = csv.indexOf(`,${A.slug},`);
+  const line = at >= 0 ? csv.slice(at, csv.indexOf('\n' + (A.id + 1) + ',', at) > 0 ? csv.indexOf('\n' + (A.id + 1) + ',', at) : at + 4000) : '';
+  ok(line && line.includes('Penang') && line.includes('Georgetown') && line.includes('https://maps.app.goo.gl/abc'), 'A listing\'s place is exported (state by name)');
+  const file = path.join(require('os').tmpdir(), 'loc-import.csv');
+  fs.writeFileSync(file, [
+    'title,price,category,state,town,address,map_link,details',
+    'Rumah Teres Pulau,450000,Ceramics,Pulau Pinang,Bayan Lepas,,,',
+    'Kereta Atlantis,30000,Ceramics,Atlantis,Somewhere,,,',
+    'Bad map link,10,Ceramics,Johor,Muar,,javascript:alert(1),',
+    'Rumah Lama,300000,Ceramics,,,,,"Lokasi: No 5, Jalan Sultan, 15000 Kota Bharu, Kelantan | Brand: Teak"',
+    'Bandar sahaja,100,Ceramics,,Ipoh,,,',
+  ].join('\n'));
+  await o.goto(BASE + '/admin/import', { waitUntil: 'networkidle' });
+  await o.setInputFiles('input[name=file]', file);
+  await Promise.all([o.waitForNavigation(), o.click('.import-grid button[type=submit]')]);
+  const preview = (await o.textContent('main')).replace(/\s+/g, ' ');
+  ok(/3\s*new/.test(await o.textContent('.import-counts')) && preview.includes('Atlantis') && preview.includes('https://'), 'Unknown state and a bad map link are row problems: ' + (await o.textContent('.import-counts')).replace(/\s+/g, ' ').trim());
+  await o.click('[data-import-start]');
+  await o.waitForSelector('[data-import-result]:not([hidden])', { timeout: 30000 });
+  const got = (title) => rows(`SELECT state, town, address, specs FROM products WHERE title = '${esc(title)}'`)[0];
+  let r = got('Rumah Teres Pulau');
+  ok(r && r.state === 'png' && r.town === 'Bayan Lepas', 'Imported "Pulau Pinang" as Penang');
+  r = got('Rumah Lama');
+  ok(r && r.state === 'kel' && r.town === 'Kota Bharu' && r.address === 'No 5, Jalan Sultan, 15000 Kota Bharu' && !r.specs.includes('Lokasi'), 'A "Lokasi" detail line goes into the location, not specifications');
+  r = got('Bandar sahaja');
+  ok(r && r.state === '' && r.town === 'Ipoh', 'A town without a state stays a town only');
+};
+
 (async () => {
   const browser = await chromium.launch();
   const only = process.argv.slice(2);

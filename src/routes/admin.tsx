@@ -552,7 +552,7 @@ admin.get('/products/export.csv', async (c) => {
   const imgs = groupBy(images.results as ProductImage[]);
   const vars = groupBy(variants.results as Variant[]);
   const s = c.get('settings');
-  const rows = (products.results as ProductRow[]).map((p) => exportRow(origin, p, imgs.get(p.id) ?? [], vars.get(p.id) ?? [], kindOf(p, s.defaultKind)));
+  const rows = (products.results as ProductRow[]).map((p) => exportRow(origin, p, imgs.get(p.id) ?? [], vars.get(p.id) ?? [], kindOf(p, s.defaultKind), ui(s).lang));
   const date = new Date().toISOString().slice(0, 10);
   return c.body(toCsv([[...COLUMNS], ...rows]), 200, {
     'Content-Type': 'text/csv; charset=utf-8',
@@ -591,14 +591,14 @@ async function lookupExisting(db: D1Database, rows: string[][], header: string[]
   return { byId: new Map(found.map((p) => [String(p.id), p])), bySlug: new Map(found.map((p) => [p.slug.toLowerCase(), p])) };
 }
 
-async function planFor(db: D1Database, t: T, csv: string, from = 0, to = Infinity, defaultKind = 'general') {
+async function planFor(db: D1Database, t: T, csv: string, from = 0, to = Infinity, defaultKind = 'general', country = 'MY') {
   const rows = parseCsv(csv);
   if (rows.length - 1 > MAX_IMPORT_ROWS) return { fatal: t('The file has {n} rows. Import at most {max} at a time; split larger sheets into several files.', { n: rows.length - 1, max: MAX_IMPORT_ROWS }), plan: [] as PlannedRow[], total: 0 };
   const header = (rows[0] ?? []).map((h) => h.trim().toLowerCase().replace(/\s+/g, '_'));
   const body = rows.slice(1);
   const slice = body.slice(from, to);
   const [existing, categories] = await Promise.all([lookupExisting(db, slice, header), listCategories(db, false)]);
-  const res = planImport([rows[0] ?? [], ...slice], existing.byId, existing.bySlug, categories, t, defaultKind);
+  const res = planImport([rows[0] ?? [], ...slice], existing.byId, existing.bySlug, categories, t, defaultKind, country);
   res.plan.forEach((p) => (p.line += from));
   return { fatal: res.fatal, plan: res.plan, total: body.length };
 }
@@ -613,7 +613,7 @@ admin.post('/import', async (c) => {
   if (!(file instanceof File) || file.size === 0) return c.html(<ImportPage s={s} error={t('Choose a CSV file to import.')} />, 400);
   if (file.size > 5 * 1024 * 1024) return c.html(<ImportPage s={s} error={t('The file is larger than 5 MB. Split it into smaller files.')} />, 400);
   const text = await file.text();
-  const { fatal, plan, total } = await planFor(c.env.DB, t, text, 0, Infinity, c.get('settings').defaultKind);
+  const { fatal, plan, total } = await planFor(c.env.DB, t, text, 0, Infinity, c.get('settings').defaultKind, c.get('settings').seo.country);
   if (fatal) return c.html(<ImportPage s={s} error={fatal} />, 400);
   const token = crypto.randomUUID();
   await c.env.MEDIA.put(`imports/${token}.csv`, text, { httpMetadata: { contentType: 'text/csv' } });
@@ -685,7 +685,7 @@ admin.post('/import/apply', async (c) => {
   const offset = Math.max(0, Number(body.offset) || 0);
   const budget = { left: STEP_BUDGET - 4 };
   // Plan a generous slice; stop early when the call budget runs low.
-  const { plan, total } = await planFor(db, t, csv, offset, offset + 25, c.get('settings').defaultKind);
+  const { plan, total } = await planFor(db, t, csv, offset, offset + 25, c.get('settings').defaultKind, c.get('settings').seo.country);
   const out = { created: 0, updated: 0, failed: 0, errors: [] as { line: number; message: string }[], warnings: [] as string[] };
   const cats = new Map<string, number>();
   const saved: number[] = [];

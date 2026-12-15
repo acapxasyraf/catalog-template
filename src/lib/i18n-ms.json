@@ -1045,5 +1045,8 @@
  "Town or area": "Bandar atau kawasan",
  "Use a map link that starts with https://": "Gunakan pautan peta yang bermula dengan https://",
  "Where buyers can see it. Leave it as it is if it is at your store.": "Di mana pembeli boleh melihatnya. Biarkan jika ia berada di kedai anda.",
- "Open in Maps": "Buka di Peta"
+ "Open in Maps": "Buka di Peta",
+ "Where the {one} is: a Malaysian state (English or Malay name), a town, an optional street address and a map link starting with https://. Leave them empty for the store’s own place.": "Lokasi {one}: negeri di Malaysia (nama Inggeris atau Melayu), bandar, alamat jalan (pilihan) dan pautan peta yang bermula dengan https://. Biarkan kosong untuk lokasi kedai sendiri.",
+ "State “{value}” is not a state of Malaysia.": "Negeri “{value}” bukan negeri di Malaysia.",
+ "Map link “{value}” must start with https://.": "Pautan peta “{value}” mesti bermula dengan https://."
 }

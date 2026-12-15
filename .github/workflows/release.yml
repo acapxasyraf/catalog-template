@@ -1,0 +1,33 @@
+# Builds a release on a version tag (v1.9.1, …) and uploads it to the hub, which creates and updates
+# the stores it hosts from it. Needs, under Settings > Secrets and variables > Actions:
+#   secrets:   HUB_RELEASE_KEY (the hub's RELEASE_KEY)
+#   variables: HUB_URL (e.g. https://hub.zeroliam.my)
+# Skipped where HUB_URL is not set.
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+jobs:
+  release:
+    if: vars.HUB_URL != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: node scripts/release.mjs --out dist/release.json
+      - name: Upload to the hub
+        run: |
+          code=$(curl -sS -o response.json -w '%{http_code}' -X POST "$HUB_URL/api/releases" \
+            -H "Authorization: Bearer $HUB_RELEASE_KEY" -H 'content-type: application/json' \
+            --data-binary @dist/release.json)
+          cat response.json; echo
+          test "$code" = 201 || test "$code" = 409
+        env:
+          HUB_URL: ${{ vars.HUB_URL }}
+          HUB_RELEASE_KEY: ${{ secrets.HUB_RELEASE_KEY }}

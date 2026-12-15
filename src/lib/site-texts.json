@@ -172,7 +172,15 @@
   "area": "listings"
  },
  {
+  "text": "State",
+  "area": "listings"
+ },
+ {
   "text": "Any",
+  "area": "listings"
+ },
+ {
+  "text": "Town or area",
   "area": "listings"
  },
  {
@@ -257,6 +265,10 @@
  },
  {
   "text": "Show photo {n}",
+  "area": "product"
+ },
+ {
+  "text": "Open in Maps",
   "area": "product"
  },
  {

@@ -1,3 +1,4 @@
+import { placeOf, stateCode } from '../lib/location';
 import { Hono, type Context } from 'hono';
 import { BOT, visitorId } from '../lib/enquiries';
 import { addLinkReview, addOpenReview, openLink, publicReviews, readReviewForm, reviewsOn, reviewsPublic, storeDay, type OpenLink } from '../lib/reviews';
@@ -7,7 +8,7 @@ import { ReviewLinkFormPage, ReviewThanksPage, type ReviewFor } from '../views/s
 import { setCookie } from 'hono/cookie';
 import { REP_COOKIE, REP_DAYS, activeRep, teamOn } from '../lib/team';
 import { placeholderSvg } from '../lib/placeholder';
-import {
+import { placeCounts,
   categoryCounts, correctQuery, facetCounts, featuredProducts, getProductBySlug, listCategories, listProducts, newestProducts,
   productImages, productVariants, relatedProducts,
 } from '../lib/products';
@@ -61,7 +62,10 @@ site.get('/products', async (c) => {
   }
   const pageSize = clampInt(c.env.PAGE_SIZE, 6, 96, 24);
   const page = clampInt(c.req.query('page'), 1, 10_000, 1);
-  const opts = { q, categoryId: category?.id, sort: c.req.query('sort'), page, pageSize, minCents, maxCents, inStock, facets };
+  // Where (template 1.11): ?state=png&town=Georgetown. Listings with no place of their own are at the store's.
+  const home = placeOf({ state: '', town: '', address: '', map_url: '' }, s);
+  const place = { state: stateCode(c.req.query('state') ?? ''), town: (c.req.query('town') ?? '').trim().slice(0, 60), store: { state: home?.state ?? '', town: home?.town ?? '' } };
+  const opts = { q, categoryId: category?.id, sort: c.req.query('sort'), page, pageSize, minCents, maxCents, inStock, facets, place };
   let result = await listProducts(db, opts);
 
   // Nothing found: try correcting typos ("vaze" -> "vase") and say so.
@@ -81,12 +85,16 @@ site.get('/products', async (c) => {
     url.searchParams.set('page', String(result.pages));
     return c.redirect(url.pathname + url.search);
   }
-  const [counts, facetValues] = await Promise.all([categoryCounts(db, { ...opts, q }), facetCounts(db, { ...opts, q }, facetFields.map((f) => f.key))]);
+  const [counts, facetValues, places] = await Promise.all([
+    categoryCounts(db, { ...opts, q }),
+    facetCounts(db, { ...opts, q }, facetFields.map((f) => f.key)),
+    s.ui?.multiPlace ? placeCounts(db, { ...opts, q }) : Promise.resolve(null),
+  ]);
   return c.html(
     <ProductsPage
       s={s} url={url} q={q} correctedFrom={correctedFrom} category={category} categories={categories} counts={counts}
-      filters={{ min: c.req.query('min') ?? '', max: c.req.query('max') ?? '', inStock, facets }}
-      kind={kind} facetValues={facetValues}
+      filters={{ min: c.req.query('min') ?? '', max: c.req.query('max') ?? '', inStock, facets, state: place.state, town: place.town }}
+      kind={kind} facetValues={facetValues} places={places}
       result={result} focus={c.req.query('focus') === 'search'}
     />,
   );

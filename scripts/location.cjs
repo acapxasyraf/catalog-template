@@ -84,6 +84,52 @@ sections.owner = async (browser) => {
   ok(['Georgetown', 'Johor Bahru', 'Kota Bharu'].every((t) => towns.includes(t)), 'Town suggests the towns already used: ' + towns.join(', '));
 };
 
+sections.buyers = async (browser) => {
+  log('# Buyers: listing page, cards, filters');
+  const p = await (await browser.newContext()).newPage();
+  sql("UPDATE products SET state = '', town = '', address = '', map_url = '', place_text = ''");
+  const all = rows('SELECT id, slug FROM products WHERE published = 1 ORDER BY id');
+  const [A, B, C] = all;
+  // One shop in Kota Bharu: the place shows on listings, but no filter and no town on cards.
+  await p.goto(`${BASE}/p/${A.slug}`);
+  ok((await p.textContent('[data-place]')).includes('Kota Bharu, Kelantan'), 'One shop: a listing shows the store\'s place');
+  await p.goto(`${BASE}/products`);
+  ok(!(await p.$('select[name=state]')) && !(await p.$('.card-place')), 'One shop: no place filter, no town on cards');
+
+  sql(`UPDATE products SET state = 'png', town = 'Georgetown', address = '1 Lebuh <b>Pantai</b>', map_url = 'https://maps.app.goo.gl/abc', place_text = 'Georgetown Penang Pulau Pinang' WHERE id = ${A.id}`);
+  sql(`UPDATE products SET state = 'jhr', town = 'Johor Bahru', place_text = 'Johor Bahru Johor' WHERE id = ${B.id}`);
+  sql(`UPDATE products SET town = 'Ipoh', place_text = 'Ipoh' WHERE id = ${C.id}`);
+  const rest = all.length - 3;
+  await p.goto(`${BASE}/products`);
+  const states = await p.$$eval('select[name=state] option', (os) => os.map((o) => [o.value, o.textContent.trim()]));
+  const st = Object.fromEntries(states);
+  ok(st.png === 'Penang (1)' && st.jhr === 'Johor (1)' && st.kel === `Kelantan (${rest})`, 'State filter with counts, the store\'s listings under Kelantan: ' + JSON.stringify(st));
+  const towns = await p.$$eval('select[name=town] option', (os) => os.map((o) => o.value));
+  ok(['Georgetown', 'Johor Bahru', 'Ipoh', 'Kota Bharu'].every((t) => towns.includes(t)), 'Town filter lists every town, a town without a state included');
+  await p.goto(`${BASE}/products?state=png`);
+  let slugs = await p.$$eval('.grid a.card', (as) => as.map((a) => a.getAttribute('href').split('/p/')[1]));
+  ok(slugs.length === 1 && slugs[0] === A.slug, '?state=png shows the Penang listing only');
+  ok((await p.$$eval('select[name=town] option', (os) => os.map((o) => o.value).filter(Boolean))).join() === 'Georgetown', 'With a state chosen, the Town list is that state\'s');
+  ok((await p.getAttribute('meta[name=robots]', 'content')).includes('noindex'), 'Filtered pages are not indexed');
+  ok((await p.textContent('.grid a.card .card-place')).includes('Georgetown'), 'Cards show the town');
+  await p.goto(`${BASE}/products?town=Ipoh`);
+  slugs = await p.$$eval('.grid a.card', (as) => as.map((a) => a.getAttribute('href').split('/p/')[1]));
+  ok(slugs.length === 1 && slugs[0] === C.slug, '?town=Ipoh finds the listing that has only a town');
+  await p.goto(`${BASE}/products?state=kel`);
+  ok((await p.$$('.grid a.card')).length === Math.min(rest, 24), '?state=kel shows the listings at the store');
+  await p.goto(`${BASE}/ms/products?state=png`);
+  ok((await p.textContent('select[name=state] option[value=png]')).startsWith('Pulau Pinang') && (await p.$$('.grid a.card')).length === 1, 'Malay page: "Pulau Pinang", same filter value');
+  // Listing pages.
+  await p.goto(`${BASE}/p/${A.slug}`);
+  ok((await p.textContent('[data-place]')).includes('Georgetown, Penang'), 'A listing shows its own place');
+  ok((await p.textContent('[data-place-address]')).includes('1 Lebuh <b>Pantai</b>') && !(await p.$('[data-place-address] b')), 'The street address shows, as text');
+  ok((await p.getAttribute('[data-place] a[data-maps]', 'href')) === 'https://maps.app.goo.gl/abc', 'Open in Maps uses the owner\'s map link');
+  await p.goto(`${BASE}/p/${B.slug}`);
+  ok(!(await p.$('[data-place-address]')) && (await p.getAttribute('[data-place] a[data-maps]', 'href')).includes(encodeURIComponent('Johor Bahru, Johor, Malaysia')), 'Without a map link, Open in Maps searches the town; no address line');
+  state.A = A; state.B = B; state.C = C;
+  await p.context().close();
+};
+
 (async () => {
   const browser = await chromium.launch();
   const only = process.argv.slice(2);

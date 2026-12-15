@@ -33,7 +33,13 @@ export type ListOptions = {
   facets?: Record<string, string>;
   /** A salesperson's view (template 1.8): without "hidden", only listings on the site and the ones they added. */
   visibleTo?: { memberId: number; hidden: boolean };
+  /** Where (template 1.11): a state code and/or town. Listings with no place of their own are at the store's. */
+  place?: { state?: string; town?: string; store: { state: string; town: string } };
 };
+
+/** The state and town a listing shows: its own, else the store's (bound twice: store state, store town). */
+const SHOWN_STATE = "(CASE WHEN p.state = '' AND p.town = '' THEN ? ELSE p.state END)";
+const SHOWN_TOWN = "(CASE WHEN p.state = '' AND p.town = '' THEN ? ELSE p.town END)";
 
 export const SORTS: Record<string, string> = {
   relevance: msg('Best match'),
@@ -54,7 +60,7 @@ export const ADMIN_SORTS: Record<string, string> = {
 const ENQUIRY_COUNT = `(SELECT COUNT(*) FROM enquiries e WHERE e.product_id = p.id AND e.created_at >= datetime('now', '-30 days'))`;
 
 /** WHERE clause + params shared by the listing, its count and the category counts. */
-function filters(o: ListOptions, ignoreCategory = false, ignoreFacet: string | true | null = null) {
+function filters(o: ListOptions, ignoreCategory = false, ignoreFacet: string | true | null = null, ignorePlace: 'all' | 'town' | null = null) {
   const where: string[] = [];
   const params: unknown[] = [];
   let join = '';
@@ -85,6 +91,16 @@ function filters(o: ListOptions, ignoreCategory = false, ignoreFacet: string | t
     params.push(o.maxCents);
   }
   if (o.inStock) where.push("p.availability != 'out_of_stock'");
+  if (o.place && ignorePlace !== 'all') {
+    if (o.place.state) {
+      where.push(`${SHOWN_STATE} = ?`);
+      params.push(o.place.store.state, o.place.state);
+    }
+    if (o.place.town && ignorePlace !== 'town') {
+      where.push(`lower(${SHOWN_TOWN}) = lower(?)`);
+      params.push(o.place.store.town, o.place.town);
+    }
+  }
   if (ignoreFacet !== true) {
     for (const [key, value] of Object.entries(o.facets ?? {})) {
       if (key === ignoreFacet || !/^[a-zA-Z]{1,30}$/.test(key) || !value) continue;
@@ -167,6 +183,29 @@ export async function facetCounts(db: D1Database, o: ListOptions, keys: string[]
   const res = await db.batch(stmts);
   safe.forEach((key, i) => out.set(key, (res[i].results as FacetCount[]).map((r) => ({ value: String(r.value), label: String(r.label ?? r.value), n: r.n }))));
   return out;
+}
+
+export type PlaceCounts = { states: { code: string; n: number }[]; towns: { town: string; n: number }[] };
+
+/** Listings per state and per town for the current search (towns narrowed by the chosen state). */
+export async function placeCounts(db: D1Database, o: ListOptions & { place: NonNullable<ListOptions['place']> }): Promise<PlaceCounts> {
+  const st = o.place.store;
+  const a = filters(o, false, null, 'all');
+  const b = filters(o, false, null, 'town');
+  const [states, towns] = await db.batch([
+    db.prepare(`SELECT ${SHOWN_STATE} AS code, COUNT(*) AS n FROM products p ${a.join} ${a.where} GROUP BY code HAVING code <> '' ORDER BY n DESC, code`).bind(st.state, ...a.params),
+    db.prepare(`SELECT MAX(${SHOWN_TOWN}) AS town, COUNT(*) AS n FROM products p ${b.join} ${b.where} GROUP BY lower(${SHOWN_TOWN}) HAVING lower(${SHOWN_TOWN}) <> '' ORDER BY n DESC, town LIMIT 60`).bind(st.town, ...b.params, st.town, st.town),
+  ]);
+  return { states: states.results as PlaceCounts['states'], towns: towns.results as PlaceCounts['towns'] };
+}
+
+/** True when the store's listings are in more than one place (then filters and towns on cards show). */
+export async function multiPlace(db: D1Database, store: { state: string; town: string }): Promise<boolean> {
+  const r = await db
+    .prepare(`SELECT COUNT(*) AS n FROM (SELECT DISTINCT ${SHOWN_STATE} || '|' || lower(${SHOWN_TOWN}) FROM products p WHERE p.published = 1 LIMIT 2)`)
+    .bind(store.state, store.town)
+    .first<number>('n');
+  return (r ?? 0) > 1;
 }
 
 /* ---------------- Typo correction ---------------- */

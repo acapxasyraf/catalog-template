@@ -38,6 +38,8 @@ export type Ui = {
   rep?: { id: number; name: string; code: string; whatsapp: string; phone: string; photo: string } | null;
   /** Reviews (template 1.9), only while buyers can see them: shown count, average, and whether the open form is on. */
   reviews?: { count: number; average: number | null; open: boolean } | null;
+  /** The store's listings are in more than one place (template 1.11): cards show the town, lists offer place filters. */
+  multiPlace?: boolean;
 };
 
 /** Anything that carries the page language: the settings object, usually. */

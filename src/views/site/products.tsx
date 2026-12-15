@@ -1,5 +1,6 @@
 import type { Category, ProductRow, Settings } from '../../lib/types';
-import { SORTS, type FacetCount } from '../../lib/products';
+import { SORTS, type FacetCount, type PlaceCounts } from '../../lib/products';
+import { stateName } from '../../lib/location';
 import { canon as optionFor, display, type Kind } from '../../lib/kinds';
 import { breadcrumbNode, itemListNode, jsonLd } from '../../lib/structured';
 import { currencySymbol } from '../../lib/util';
@@ -17,14 +18,16 @@ type Props = {
   category: Category | null;
   categories: Category[];
   counts: Map<number, number>;
-  filters: { min: string; max: string; inStock: boolean; facets: Record<string, string> };
+  filters: { min: string; max: string; inStock: boolean; facets: Record<string, string>; state: string; town: string };
   kind: Kind;
   facetValues: Map<string, FacetCount[]>;
+  /** Place filters (template 1.11), when the store's listings are in several places. */
+  places: PlaceCounts | null;
   result: { items: ProductRow[]; total: number; page: number; pages: number; pageSize: number; sort: string };
   focus: boolean;
 };
 
-export function ProductsPage({ s, url, q, correctedFrom, category, categories, counts, filters, result, focus, kind, facetValues }: Props) {
+export function ProductsPage({ s, url, q, correctedFrom, category, categories, counts, filters, result, focus, kind, facetValues, places }: Props) {
   const w = words(s);
   const t = tr(s);
   const h = (path: string) => href(s, path);
@@ -34,7 +37,7 @@ export function ProductsPage({ s, url, q, correctedFrom, category, categories, c
   const to = Math.min(result.total, result.page * result.pageSize);
   const lang = ui(s).lang;
   const units = { distanceUnit: s.seo.distanceUnit, areaUnit: s.seo.areaUnit };
-  const facetOn = Object.keys(filters.facets).length;
+  const facetOn = Object.keys(filters.facets).length + (filters.state ? 1 : 0) + (filters.town ? 1 : 0);
   const filtering = !!(filters.min || filters.max || filters.inStock || facetOn);
   // Detail filters with a choice to make (or one already made).
   const facetGroups = kind.fields
@@ -53,7 +56,7 @@ export function ProductsPage({ s, url, q, correctedFrom, category, categories, c
       return { f, values: sorted.map((v) => ({ ...v, text: label(v) })), current: filters.facets[f.key] ?? '' };
     })
     .filter((g) => g.values.length > 1 || g.current);
-  const facetNulls = Object.fromEntries(kind.fields.filter((f) => f.facet).map((f) => [f.key, null]));
+  const facetNulls = { ...Object.fromEntries(kind.fields.filter((f) => f.facet).map((f) => [f.key, null])), state: null, town: null };
   const params = (over: Record<string, string | null>) => {
     const u = new URLSearchParams();
     const base: Record<string, string | null> = {
@@ -137,6 +140,27 @@ export function ProductsPage({ s, url, q, correctedFrom, category, categories, c
               {t('Filters')}{filtering ? <span class="filters-n"> ({(filters.min || filters.max ? 1 : 0) + (filters.inStock ? 1 : 0) + facetOn})</span> : ''}
             </summary>
             <div class="filters-body">
+              {places && (places.states.length > 0 || places.towns.length > 0) && (
+                <div class="facets" data-place-filters>
+                  {places.states.length > 0 && (
+                    <label class="facet">
+                      <span>{t('State')}</span>
+                      <select name="state">
+                        <option value="">{t('Any')}</option>
+                        {places.states.map((x) => <option value={x.code} selected={x.code === filters.state}>{stateName(x.code, lang)} ({x.n})</option>)}
+                      </select>
+                    </label>
+                  )}
+                  <label class="facet">
+                    <span>{t('Town or area')}</span>
+                    <select name="town">
+                      <option value="">{t('Any')}</option>
+                      {places.towns.map((x) => <option value={x.town} selected={x.town.toLowerCase() === filters.town.toLowerCase()}>{x.town} ({x.n})</option>)}
+                      {filters.town && !places.towns.some((x) => x.town.toLowerCase() === filters.town.toLowerCase()) && <option value={filters.town} selected>{filters.town} (0)</option>}
+                    </select>
+                  </label>
+                </div>
+              )}
               {facetGroups.length > 0 && (
                 <div class="facets">
                   {facetGroups.map((g) => (

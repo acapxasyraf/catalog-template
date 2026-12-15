@@ -1,3 +1,4 @@
+import { mapsHref, placeLabel, placeOf } from '../../lib/location';
 import { raw } from 'hono/html';
 import type { ProductImage, ProductRow, Settings, Variant } from '../../lib/types';
 import { contactLinks, formatPrice, mediaUrl, parseSpecs, shareImage } from '../../lib/util';
@@ -59,6 +60,8 @@ export function ProductPage({ s, p, images, variants, selectedId, related, url, 
   const current = view(selected);
   const links = contactLinks(s, { title: selected ? `${p.title} (${variantLabel(selected)})` : p.title, price: current.price, url: current.url });
   const lang = ui(s).lang;
+  // Where it is (template 1.11): its own place, else the store's.
+  const place = placeOf(p, s);
   const kind = kindOf(p, s.defaultKind);
   const units: UnitPrefs = { distanceUnit: s.seo.distanceUnit, areaUnit: s.seo.areaUnit };
   const split = splitSpecs(kind, parseAttrs(p.attrs), parseSpecs(p.specs));
@@ -155,6 +158,13 @@ export function ProductPage({ s, p, images, variants, selectedId, related, url, 
               </span>
               <span class={`stock stock-${current.avail}`} data-v="stock">{current.availLabel}</span>
             </div>
+            {place && (
+              <p class="product-place" data-place>
+                <span>📍 {placeLabel(place, lang)}</span>{' '}
+                <a class="link" href={mapsHref(place)} target="_blank" rel="noopener" data-maps>{t('Open in Maps')}</a>
+                {place.address && <span class="product-address" data-place-address>{place.address}</span>}
+              </p>
+            )}
             {keyFacts.length > 0 && (
               <ul class="keyfacts" aria-label={t('Key facts')}>
                 {keyFacts.map((f) => (

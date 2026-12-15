@@ -14,6 +14,7 @@ export function cardFacts(p: ProductRow, s: Settings) {
   };
 }
 import { availabilityLabel } from '../../lib/wording';
+import { placeOf, stateName } from '../../lib/location';
 import { IconChevronL, IconChevronR } from '../icons';
 
 export function Price({ p, s, unit }: { p: ProductRow; s: Settings; unit?: { before: string; after: string } }) {
@@ -34,6 +35,7 @@ export function Price({ p, s, unit }: { p: ProductRow; s: Settings; unit?: { bef
 export function ProductCard({ p, s, vt = true, eager = false }: { p: ProductRow; s: Settings; vt?: boolean; eager?: boolean }) {
   const flag = p.availability === 'out_of_stock' || p.availability === 'low_stock' || p.availability === 'preorder';
   const info = cardFacts(p, s);
+  const cardPlace = s.ui?.multiPlace ? placeOf(p, s) : null;
   return (
     <a class="card" href={hrefIn(s, `/p/${p.slug}`)}>
       <div class="card-img" style={vt ? `view-transition-name:p-${p.id}` : undefined}>
@@ -44,6 +46,7 @@ export function ProductCard({ p, s, vt = true, eager = false }: { p: ProductRow;
         {p.category_name && <span class="card-cat">{p.category_name}</span>}
         <h3 class="card-title">{p.title}</h3>
         {info.facts.length > 0 && <p class="card-facts">{info.facts.map((f) => f.value).join(' · ')}</p>}
+        {s.ui?.multiPlace && cardPlace && <p class="card-place">📍 {cardPlace.town || stateName(cardPlace.state, ui(s).lang)}</p>}
         <Price p={p} s={s} unit={info.unit} />
       </div>
     </a>

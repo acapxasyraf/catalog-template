@@ -690,3 +690,7 @@ a.review-score:hover span:last-child { text-decoration: underline; }
 .review-owner-reply p { margin: 4px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
 .listing-reviews .review-score { margin-bottom: 12px; }
 .review-open { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--line); }
+/* Listing location (template 1.11) */
+.product-place { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin: 6px 0 10px; color: var(--ink-2, inherit); }
+.product-address { flex-basis: 100%; font-size: .9em; opacity: .85; }
+.card-place { margin: 2px 0 0; font-size: .82rem; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

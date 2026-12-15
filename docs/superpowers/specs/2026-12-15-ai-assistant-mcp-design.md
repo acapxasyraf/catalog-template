@@ -19,7 +19,7 @@ login and rules, so the store does not have to run or pay for its own AI.
    - change price, details, availability, location, text; show or hide; mark sold;
    - delete a listing;
    - see what was viewed and asked about recently (per listing and overall).
-2. Salespeople can connect too, limited to exactly what the owner allows them in the admin.
+2. Salespeople can connect too when the owner allows it, limited to what the owner allows them in the admin.
 3. Every change made through the assistant is recorded as "via AI assistant" in the store's activity.
 4. The owner sees connected apps and can disconnect any of them at once.
 5. Switched on per store from the hub (like Sales team and Reviews), so it can be part of a plan.
@@ -103,6 +103,33 @@ admin page.
   and binds it).
 - Grants are also listed in D1 (`assistant_grants`: user, app name, created, last used, revoked) so the
   admin page can show and revoke them without scanning KV.
+
+## Calls made after the builder check
+
+- **Salespeople need the owner's permission to connect**: a new per-person switch on the Sales team
+  page, "May connect an AI assistant", off by default. Switching it off revokes that person's
+  connections at once. Without it, a disconnected salesperson could simply reconnect.
+- **Closed when off**: on stores where the feature is off, `/mcp`, the OAuth endpoints and app
+  registration answer 404, so nothing is written for stores that do not use it.
+- **Free-allowance safe by design** (Cloudflare KV allows about 1,000 writes a day per account on the
+  free plan, shared by every store in that account; the OAuth library writes on registration,
+  sign-in and each token refresh): access tokens last 24 hours, refresh tokens 30 days; app
+  registration is limited to 10 a day per store and 3 an hour per IP address; "last used" is written
+  at most once an hour per connection, in D1; rate limits are counted in D1, not KV.
+- **Support sessions (from the hub) cannot approve a connection**: the consent page needs the person's
+  own login.
+- **New category names**: the owner's `add_listing` / `update_listing` creates a category that does
+  not exist; a salesperson's call is refused with the list of existing categories.
+- **Listings with options**: `set_availability` and a price change apply to the listing and every
+  option, as the admin's bulk availability does; `get_listing` lists options with their own prices.
+- **Switched off**: when the feature, a salesperson or the team feature is switched off, that
+  person's grants are revoked (D1 row and KV tokens), not just refused.
+- **Hub**: the hub's API token gains "Workers KV Storage: Edit"; provisioning creates and binds the KV
+  namespace; roll-outs add it to stores that lack it; Delete store deletes it. Hand-deployed stores:
+  `scripts/deploy.mjs` creates the namespace if missing. A store without the binding keeps working
+  with the assistant unavailable (the admin page says why).
+- **Saving**: the admin's listing save is split into a function both the form and the tools call, so
+  partial updates (only the fields given) use the same rules, search index and refresh.
 
 ## Left to the builder
 

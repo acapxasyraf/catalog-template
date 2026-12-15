@@ -609,3 +609,4 @@ form.inline { display: inline; margin: 0; }
 .review-settings { display: grid; gap: 10px; justify-items: start; }
 .ask-review select { max-width: 100%; }
 @media (max-width: 560px) { .review-reply { flex-direction: column; align-items: stretch; } }
+.bulk-location:not([hidden]) { display: inline-flex; gap: 6px; flex-wrap: wrap; }

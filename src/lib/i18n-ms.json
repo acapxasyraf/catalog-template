@@ -1032,5 +1032,17 @@
  "Reply saved.": "Balasan disimpan.",
  "Link cancelled.": "Pautan dibatalkan.",
  "Average {avg} from 1 review": "Purata {avg} daripada 1 ulasan",
- "The store was created": "Kedai telah dibuat"
+ "The store was created": "Kedai telah dibuat",
+ "For example a Google Maps link. Without one, Open in Maps searches for the town.": "Contohnya pautan Google Maps. Tanpanya, Buka di Peta akan mencari bandar itu.",
+ "Location": "Lokasi",
+ "Map link (optional)": "Pautan peta (pilihan)",
+ "Same as the store ({place})": "Sama seperti kedai ({place})",
+ "Same as the store": "Sama seperti kedai",
+ "Set location…": "Tetapkan lokasi…",
+ "Shown on the {one} only if you fill it in.": "Dipaparkan pada {one} hanya jika anda mengisinya.",
+ "State": "Negeri",
+ "Street address (optional)": "Alamat jalan (pilihan)",
+ "Town or area": "Bandar atau kawasan",
+ "Use a map link that starts with https://": "Gunakan pautan peta yang bermula dengan https://",
+ "Where buyers can see it. Leave it as it is if it is at your store.": "Di mana pembeli boleh melihatnya. Biarkan jika ia berada di kedai anda."
 }

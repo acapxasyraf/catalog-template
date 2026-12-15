@@ -24,6 +24,11 @@ import { AVAILABILITY, clampInt, isHexColor, parseMoney, parseSpecs, slugify } f
 import { AVAILABILITY_KEYS, DEFAULT_WORDING, DEFAULT_WORDING_MS, WORDING_PRESETS, matchingPreset, words } from '../lib/wording';
 import { AuthPage } from '../views/admin/layout';
 import { AccountPage, CategoriesPage, Dashboard, ProductForm, ProductsList, SettingsPage } from '../views/admin/pages';
+import { cleanMapUrl, placeText, stateCode } from '../lib/location';
+
+/** Towns already used on listings, suggested on the listing form (template 1.11). */
+const usedTowns = async (db: D1Database) =>
+  (await db.prepare("SELECT DISTINCT town FROM products WHERE town <> '' ORDER BY town COLLATE NOCASE LIMIT 200").all<{ town: string }>()).results.map((r) => r.town);
 import { ImportPage, ImportPreview } from '../views/admin/import';
 import { InboxPage, UsagePage } from '../views/admin/inbox';
 import { AppearancePage } from '../views/admin/appearance';
@@ -465,7 +470,7 @@ admin.get('/products', async (c) => {
   return c.html(<ProductsList s={c.get('settings')} url={url} filters={f} categories={categories} result={result} notice={notice(c)} team={team} />);
 });
 
-const BULK_ACTIONS = ['publish', 'unpublish', 'feature', 'unfeature', 'availability', 'category', 'delete'] as const;
+const BULK_ACTIONS = ['publish', 'unpublish', 'feature', 'unfeature', 'availability', 'category', 'location', 'delete'] as const;
 
 admin.post('/products/bulk', async (c) => {
   const db = c.env.DB;
@@ -488,6 +493,16 @@ admin.post('/products/bulk', async (c) => {
   if (action !== 'feature' && action !== 'unfeature') announce(c, await slugsOf(db, ids.slice(0, 1000)));
   const marks = (n: number) => Array(n).fill('?').join(',');
 
+  if (action === 'location') {
+    const st = c.get('settings');
+    const town = one('town').trim().slice(0, 60);
+    let state = st.seo.country === 'MY' ? stateCode(one('state')) : '';
+    if (st.seo.country === 'MY' && !state && town) state = stateCode(st.seo.region);
+    for (const ch of chunks) await db.batch(ch.map((pid) => db.prepare('UPDATE products SET state = ?, town = ?, place_text = ? WHERE id = ?').bind(state, town, placeText({ state, town }), pid)));
+    back.set('n', 'bulk');
+    back.set('count', String(ids.length));
+    return c.redirect(`/admin/products?${back}`);
+  }
   if (action === 'delete') {
     const keys: string[] = [];
     for (const ch of chunks) {
@@ -731,7 +746,7 @@ admin.post('/import/apply', async (c) => {
 admin.get('/products/new', async (c) => {
   const categories = await listCategories(c.env.DB, false);
   const s = c.get('settings');
-  return c.html(<ProductForm s={s} p={null} images={[]} variants={[]} categories={categories} uploadsBlocked={!!uploadsBlocked(s.admin?.usage, s.usageGuard)} />);
+  return c.html(<ProductForm s={s} p={null} images={[]} variants={[]} categories={categories} towns={await usedTowns(c.env.DB)} uploadsBlocked={!!uploadsBlocked(s.admin?.usage, s.usageGuard)} />);
 });
 
 function readVariants(body: Record<string, unknown>): VariantInput[] {
@@ -821,6 +836,15 @@ async function saveProduct(c: C, id: number | null) {
     const v = str(`attr_${kind.id}_${f.key}`, 300);
     if (v) attrs[f.key] = v;
   }
+  // Where it is (template 1.11). A town with "Same as the store" means the store's state.
+  const mapRaw = str('map_url', 600);
+  const map_url = cleanMapUrl(mapRaw);
+  if (mapRaw && !map_url) return fail(t('Use a map link that starts with https://'));
+  const inMy = s.seo.country === 'MY';
+  const town = str('town', 60);
+  let state = inMy ? stateCode(str('state', 10)) : '';
+  if (inMy && !state && town) state = stateCode(s.seo.region);
+  const location = { state, town, address: str('address', 200), map_url };
   let specs = parseSpecLines(str('specs'));
   if (id) {
     const before = await getProductById(db, id);
@@ -867,6 +891,7 @@ async function saveProduct(c: C, id: number | null) {
       option1_name: str('option1_name', 40),
       option2_name: str('option2_name', 40),
       variants,
+      location,
     },
     id,
   );
@@ -913,7 +938,7 @@ admin.get('/products/:id{[0-9]+}', async (c) => {
     productEnquiryStats(c.env.DB, id),
   ]);
   const s = c.get('settings');
-  return c.html(<ProductForm s={s} p={p} images={images} variants={variants} categories={categories} enquiries={enquiries} uploadsBlocked={!!uploadsBlocked(s.admin?.usage, s.usageGuard)} notice={notice(c)} />);
+  return c.html(<ProductForm s={s} p={p} images={images} variants={variants} categories={categories} enquiries={enquiries} towns={await usedTowns(c.env.DB)} uploadsBlocked={!!uploadsBlocked(s.admin?.usage, s.usageGuard)} notice={notice(c)} />);
 });
 admin.post('/products/:id{[0-9]+}', async (c) => {
   const id = Number(c.req.param('id'));

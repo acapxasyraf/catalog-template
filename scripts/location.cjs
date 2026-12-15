@@ -130,6 +130,36 @@ sections.buyers = async (browser) => {
   await p.context().close();
 };
 
+sections.seo = async (browser) => {
+  log('# Search engines and AI assistants');
+  const p = await (await browser.newContext()).newPage();
+  const listingLd = async (slug) => {
+    await p.goto(`${BASE}/p/${slug}`);
+    const graphs = await p.$$eval('script[type="application/ld+json"]', (ss) => ss.map((s) => JSON.parse(s.textContent)));
+    const nodes = graphs.flatMap((g) => g['@graph'] ?? [g]);
+    return nodes.find((n) => String(n['@id'] ?? '').endsWith('#listing'));
+  };
+  const { A, B } = state;
+  let n = await listingLd(A.slug);
+  const at = n.offers.availableAtOrFrom;
+  ok(at['@type'] === 'Place' && at.address.addressLocality === 'Georgetown' && at.address.addressRegion === 'Penang' && at.address.addressCountry === 'MY' && at.address.streetAddress === '1 Lebuh <b>Pantai</b>', 'A listing with its own place: offers.availableAtOrFrom with its address');
+  ok(!('address' in n), 'No address property on the Product');
+  n = await listingLd(B.slug);
+  ok(n.offers.availableAtOrFrom.address.addressLocality === 'Johor Bahru' && !('streetAddress' in n.offers.availableAtOrFrom.address), 'Without a street address, no streetAddress');
+  const D = rows("SELECT slug FROM products WHERE published = 1 AND state = '' AND town = '' AND price_cents IS NOT NULL ORDER BY id LIMIT 1")[0];
+  n = await listingLd(D.slug);
+  ok(String(n.offers.availableAtOrFrom['@id']).endsWith('/#store'), 'A listing at the store points at the store');
+  const E = rows("SELECT id, slug FROM products WHERE published = 1 AND state = '' AND town = '' ORDER BY id DESC LIMIT 1")[0];
+  sql(`UPDATE products SET kind = 'service', state = 'trg', town = 'Kuala Terengganu', place_text = 'Kuala Terengganu Terengganu' WHERE id = ${E.id}`);
+  n = await listingLd(E.slug);
+  ok(n['@type'] === 'Service' && n.areaServed && n.areaServed.address && n.areaServed.address.addressLocality === 'Kuala Terengganu', 'A service: areaServed is its place');
+  const md = await (await p.request.get(`${BASE}/p/${A.slug}.md`)).text();
+  ok(md.includes('- Location: Georgetown, Penang') && md.includes('1 Lebuh <b>Pantai</b>'), 'Markdown page has a Location line');
+  const llms = await (await p.request.get(`${BASE}/llms.txt`)).text();
+  ok(/Kuala Terengganu/.test(llms) || /Georgetown/.test(llms), 'llms.txt listing lines mention the town');
+  await p.context().close();
+};
+
 (async () => {
   const browser = await chromium.launch();
   const only = process.argv.slice(2);

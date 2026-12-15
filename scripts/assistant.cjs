@@ -392,7 +392,11 @@ sections.write = async (browser) => {
   const vid = state.optionsId || sql('SELECT product_id AS id FROM product_variants LIMIT 1')[0].id;
   const sa = await tool(A, 'set_availability', { ids: [vid], availability: 'out_of_stock' });
   ok(!sa.isError && sql(`SELECT COUNT(*) AS n FROM product_variants WHERE product_id = ${vid} AND availability <> 'out_of_stock'`)[0].n === 0 && sql(`SELECT availability FROM products WHERE id = ${vid}`)[0].availability === 'out_of_stock', 'set_availability marks the listing and every option sold');
-  await tool(A, 'update_listing', { id: vid, price: 'RM 120' });
+  const optId = sql(`SELECT id FROM product_variants WHERE product_id = ${vid} ORDER BY id LIMIT 1`)[0].id;
+  const own = await tool(A, 'update_listing', { id: vid, options: [{ id: optId, price: 'RM 130' }] });
+  ok(!own.isError && own.data.options.find((o) => o.id === optId).price === 130, 'One option gets its own price');
+  const flat = await tool(A, 'update_listing', { id: vid, price: 'RM 120' });
+  ok((flat.data.warnings || []).some((w) => /option/i.test(w) && /130/.test(w)), `A new listing price warns that it replaced the options' own prices (${JSON.stringify(flat.data.warnings)} ${flat.isError ? JSON.stringify(flat.data) : ''})`);
   ok(sql(`SELECT COUNT(*) AS n FROM product_variants WHERE product_id = ${vid} AND price_cents IS NOT NULL`)[0].n === 0 && sql(`SELECT price_min_cents AS a, price_max_cents AS b FROM products WHERE id = ${vid}`)[0].a === 12000, 'A new price applies to every option');
   // Show, then delete.
   const sh = await tool(A, 'show_or_hide', { ids: [id], show: true });
@@ -400,7 +404,15 @@ sections.write = async (browser) => {
   const key = sql(`SELECT key FROM product_images WHERE product_id = ${id}`)[0].key;
   const d = await tool(A, 'delete_listing', { id });
   ok(!d.isError && sql(`SELECT COUNT(*) AS n FROM products WHERE id = ${id}`)[0].n === 0, 'delete_listing deletes it');
-  ok((await fetch(`${BASE}/media/${key}`)).status === 404, 'and its photo');
+  const mres = await fetch(`${BASE}/media/${key}`);
+  ok(mres.status === 404, `and its photo (got ${mres.status}, rows ${sql(`SELECT COUNT(*) AS n FROM product_images WHERE key = '${key}'`)[0].n}, cache ${mres.headers.get('cf-cache-status') ?? mres.headers.get('cache-control')})`);
+  {
+    const { ctx: actx, p: ap } = await signIn(browser, OWNER);
+    await ap.goto(BASE + '/admin/account');
+    const act = await ap.textContent('.activity');
+    ok(/Added via AI assistant: Myvi 2019/.test(act) && !/assistant_/.test(act), 'Account → Activity says "Added via AI assistant"');
+    await actx.close();
+  }
   // A salesperson with "edit".
   let ali = state.ali;
   let S = state.aliAccess;

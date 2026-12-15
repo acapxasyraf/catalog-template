@@ -1081,5 +1081,14 @@
  "Last used": "Kali terakhir digunakan",
  "Disconnect": "Putuskan",
  "Disconnect {app}? It stops working at once; it can be connected again later.": "Putuskan {app}? Ia berhenti berfungsi serta-merta; ia boleh disambung semula kemudian.",
- "May connect an AI assistant": "Boleh menyambung pembantu AI"
+ "May connect an AI assistant": "Boleh menyambung pembantu AI",
+ "After you allow it, you go back to {host}.": "Selepas anda membenarkannya, anda akan kembali ke {host}.",
+ "{host} is not Claude or ChatGPT on the web. Only allow this if you started connecting yourself, from an app you trust (for example one on this computer).": "{host} bukan Claude atau ChatGPT di web. Benarkan hanya jika anda sendiri yang mula menyambung, daripada aplikasi yang anda percayai (contohnya aplikasi di komputer ini).",
+ "Connected an AI app": "Menyambungkan aplikasi AI",
+ "Disconnected an AI app": "Memutuskan aplikasi AI",
+ "Added via AI assistant": "Ditambah melalui pembantu AI",
+ "Edited via AI assistant": "Disunting melalui pembantu AI",
+ "Availability set via AI assistant": "Ketersediaan ditetapkan melalui pembantu AI",
+ "Shown or hidden via AI assistant": "Dipapar atau disembunyikan melalui pembantu AI",
+ "Deleted via AI assistant": "Dipadam melalui pembantu AI"
 }

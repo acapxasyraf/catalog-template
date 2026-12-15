@@ -244,7 +244,10 @@ export async function saveListing(env: Env, s: Settings, member: Member | null, 
   // Options keep their ids; a new listing price or availability applies to all of them.
   const current = p ? await productVariants(db, p.id) : [];
   const variants: VariantInput[] = current.map((v) => ({ id: v.id, option1: v.option1, option2: v.option2, price_cents: v.price_cents, compare_cents: v.compare_cents, sku: v.sku, availability: v.availability, image_id: v.image_id }));
-  if (patch.price !== undefined) for (const v of variants) v.price_cents = null; // null: the listing's price
+  // A new listing price applies to every option (null: the listing's price). Their own prices are gone: say so.
+  const replaced = (patch.price !== undefined ? variants.filter((v) => v.price_cents != null && !(patch.options ?? []).some((o) => o.id === v.id && o.price !== undefined)) : [])
+    .map((v) => `${[v.option1, v.option2].filter(Boolean).join(' / ')} ${(v.price_cents! / 100).toLocaleString('en-MY')}`);
+  if (patch.price !== undefined) for (const v of variants) if (!(patch.options ?? []).some((o) => o.id === v.id && o.price !== undefined)) v.price_cents = null;
   if (patch.availability !== undefined) for (const v of variants) v.availability = patch.availability;
   for (const o of patch.options ?? []) {
     const v = variants.find((v) => v.id === o.id);
@@ -280,6 +283,9 @@ export async function saveListing(env: Env, s: Settings, member: Member | null, 
   const savedId = await saveListingInput(env, s, member, id, input, member ? {} : { lowestCents: lowest, privateNote: patch.privateNote?.trim() }, p);
 
   const warnings: string[] = [];
+  if (replaced.length) {
+    warnings.push(`The new price now applies to every option. These options had their own price, now replaced: ${replaced.join(', ')}. To give one option its own price again, use options.`);
+  }
   if (patch.photos) {
     const blocked = !!uploadsBlocked(await readUsage(db), s.usageGuard);
     const left = o.callsLeft ? o.callsLeft() : 40;

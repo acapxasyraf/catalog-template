@@ -572,8 +572,10 @@ sections.admin = async (browser) => {
 const CALL_CAP = 40;
 sections.budget = async (browser) => {
   log('# Free-plan call budget per request');
-  if (!state.owner) { await setFeatures({ assistant: { on: true }, team: { on: true } }); await ensureOwner(browser); state.owner = { access: (await connect(browser, OWNER)).access_token }; }
-  const A = state.owner.access;
+  // A fresh connection: earlier sections switch the feature off, which ends every connection.
+  await setFeatures({ assistant: { on: true }, team: { on: true } });
+  await ensureOwner(browser);
+  const A = (await connect(browser, OWNER, 'Budget AI')).access_token;
   const ids = sql('SELECT id FROM products ORDER BY id LIMIT 50').map((r) => r.id);
   // No stream to wait on: GET (and DELETE) /mcp answer 405 at once and count nothing.
   const before = sql("SELECT COALESCE(SUM(n), 0) AS n FROM assistant_counts WHERE key LIKE 'calls%'")[0].n;

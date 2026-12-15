@@ -1,6 +1,6 @@
 import { conform, kindOf, parseAttrs } from './kinds';
 import { parseSpecs } from './util';
-import { parseOldLocation, placeText } from './location';
+import { normaliseLocation, parseOldLocation, placeText, storePlaceText } from './location';
 import type { Settings } from './types';
 
 type Row = { id: number; kind: string; category_kind: string | null; attrs: string; specs: string; facets: string; state: string; town: string; address: string };
@@ -35,7 +35,7 @@ export async function refreshListings(db: D1Database, s: Settings, which: { ids?
       // Property's old free-text "location" detail (before 1.11) becomes the listing's place, once.
       if (before.location !== undefined) {
         if (!r.state && !r.town && before.location.trim()) {
-          const old = parseOldLocation(before.location);
+          const old = normaliseLocation(parseOldLocation(before.location), s);
           stmts.push(
             db.prepare('UPDATE products SET state = ?, town = ?, address = CASE WHEN address = \'\' THEN ? ELSE address END, place_text = ? WHERE id = ?')
               .bind(old.state, old.town, old.address, placeText(old), r.id),
@@ -54,6 +54,8 @@ export async function refreshListings(db: D1Database, s: Settings, which: { ids?
     changed += stmts.length;
     if (results.length < 500) break;
   }
+  // Listings at the store's place search by its town and state too.
+  if (which.all) await db.prepare("UPDATE products SET place_text = ? WHERE state = '' AND town = '' AND place_text <> ?").bind(storePlaceText(s), storePlaceText(s)).run();
   return changed;
 }
 

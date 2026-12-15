@@ -161,7 +161,7 @@ export function ProductPage({ s, p, images, variants, selectedId, related, url, 
             {place && (
               <p class="product-place" data-place>
                 <span>📍 {placeLabel(place, lang)}</span>{' '}
-                <a class="link" href={mapsHref(place)} target="_blank" rel="noopener" data-maps>{t('Open in Maps')}</a>
+                <a class="link" href={mapsHref(place, s.seo.country)} target="_blank" rel="noopener" data-maps>{t('Open in Maps')}</a>
                 {place.address && <span class="product-address" data-place-address>{place.address}</span>}
               </p>
             )}

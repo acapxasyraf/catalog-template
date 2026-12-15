@@ -60,3 +60,33 @@ test('map links must be https', () => {
   assert.equal(cleanMapUrl('not a link'), '');
   assert.equal(cleanMapUrl('https://x.my/' + 'a'.repeat(600)), '');
 });
+
+// Fixes from the whole-branch review.
+import { normaliseLocation } from '../src/lib/location.ts';
+
+test('more address shapes (review)', () => {
+  assert.deepEqual(parseOldLocation('Shah Alam, Selangor, Malaysia'), { state: 'sgr', town: 'Shah Alam', address: '' });
+  assert.deepEqual(parseOldLocation('Petaling Jaya, Selangor Darul Ehsan'), { state: 'sgr', town: 'Petaling Jaya', address: '' });
+  assert.equal(parseOldLocation('Johor Bahru, Johor Darul Takzim').state, 'jhr');
+  assert.equal(stateCode('W.P. Kuala Lumpur'), 'kul');
+  assert.equal(stateCode('Kelantan Darul Naim'), 'kel');
+  assert.equal(parseOldLocation('Kota Bharu 15000, Kelantan').town, 'Kota Bharu');
+});
+
+test('a listing at the store keeps its own address and map link (review)', () => {
+  const s = store('Kota Bharu', 'Kelantan');
+  assert.deepEqual(placeOf(own({ address: 'Lot 3, Jalan Hamzah' }), s), { state: 'kel', town: 'Kota Bharu', address: 'Lot 3, Jalan Hamzah', mapUrl: '', fromStore: true });
+});
+
+test('Open in Maps adds the country only in Malaysia (review)', () => {
+  const pl = { state: '', town: 'Tampines', address: '', mapUrl: '', fromStore: false };
+  assert.equal(mapsHref(pl, 'SG'), 'https://www.google.com/maps/search/?api=1&query=Tampines');
+  assert.ok(mapsHref({ ...pl, town: 'Ipoh' }, 'MY').endsWith(encodeURIComponent('Ipoh, Malaysia')));
+});
+
+test("a town that is the store's own town gets the store's state (review)", () => {
+  const s = store('Kota Bharu', 'Kelantan');
+  assert.deepEqual(normaliseLocation({ state: '', town: 'kota bharu', address: '', map_url: '' }, s), { state: 'kel', town: 'kota bharu', address: '', map_url: '' });
+  assert.equal(normaliseLocation({ state: '', town: 'Ipoh', address: '', map_url: '' }, s).state, '');
+  assert.equal(normaliseLocation({ state: '', town: 'Kota Bharu', address: '', map_url: '' }, store('Kota Bharu', 'Kelantan', 'SG')).state, '');
+});

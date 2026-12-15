@@ -332,7 +332,7 @@ export function productNode({ s, p, images, variants, kind, attrs, url, origin }
     if (pl && !pl.fromStore) node.areaServed = placeNode(pl, s);
     else if (!node.areaServed && s.seo.areaServed) node.areaServed = s.seo.areaServed;
   } else if (offers && pl) {
-    offers.availableAtOrFrom = pl.fromStore ? { '@id': storeId(origin) } : placeNode(pl, s);
+    offers.availableAtOrFrom = pl.fromStore && !pl.address ? { '@id': storeId(origin) } : placeNode(pl, s);
   }
   return node;
 }

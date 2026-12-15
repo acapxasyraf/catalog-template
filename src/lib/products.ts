@@ -199,6 +199,27 @@ export async function placeCounts(db: D1Database, o: ListOptions & { place: NonN
   return { states: states.results as PlaceCounts['states'], towns: towns.results as PlaceCounts['towns'] };
 }
 
+let placesCache: { key: string; value: boolean; at: number } | null = null;
+/** Forget the cached answer of multiPlace (after a save that may change places). */
+export const forgetPlaces = () => {
+  placesCache = null;
+};
+
+/** multiPlace, remembered for a minute: the query reads every published listing. */
+export async function multiPlaceCached(db: D1Database, store: { state: string; town: string }): Promise<boolean> {
+  const key = `${store.state}|${store.town}`;
+  if (placesCache && placesCache.key === key && Date.now() - placesCache.at < 60_000) return placesCache.value;
+  const value = await multiPlace(db, store);
+  placesCache = { key, value, at: Date.now() };
+  return value;
+}
+
+/** Listings at the store's place carry the store's town and state as search words (after the store's place changes too). */
+export async function syncStorePlaceText(db: D1Database, text: string) {
+  forgetPlaces();
+  await db.prepare("UPDATE products SET place_text = ? WHERE state = '' AND town = '' AND place_text <> ?").bind(text, text).run();
+}
+
 /** True when the store's listings are in more than one place (then filters and towns on cards show). */
 export async function multiPlace(db: D1Database, store: { state: string; town: string }): Promise<boolean> {
   const r = await db

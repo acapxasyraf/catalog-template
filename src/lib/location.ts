@@ -36,7 +36,8 @@ const norm = (s: string) =>
   s
     .toLowerCase()
     .replace(/\./g, ' ')
-    .replace(/\b(wilayah persekutuan|federal territory( of)?|wp|negeri)\b/g, ' ')
+    // "W.P." (dots gone: "w p"), "Wilayah Persekutuan", "Negeri", and royal titles ("Selangor Darul Ehsan").
+    .replace(/\b(wilayah persekutuan|federal territory( of)?|w\s*p|negeri|darul \w+|darussalam)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -67,10 +68,11 @@ export function stateName(code: string, lang: 'en' | 'ms'): string {
  */
 export function parseOldLocation(text: string): { state: string; town: string; address: string } {
   const parts = (text ?? '').split(',').map((p) => p.trim()).filter(Boolean);
+  if (parts.length > 1 && /^malaysia$/i.test(parts[parts.length - 1])) parts.pop();
   let state = '';
   if (parts.length && stateCode(parts[parts.length - 1])) state = stateCode(parts.pop()!);
   if (!parts.length) return { state, town: '', address: '' };
-  const last = parts[parts.length - 1].replace(/^\d{5}\s+/, '').trim();
+  const last = parts[parts.length - 1].replace(/^\d{5}\s+|\s+\d{5}$/g, '').trim();
   const town = last.slice(0, 60);
   const address = parts.length > 1 || /\d/.test(parts[parts.length - 1]) ? parts.join(', ').slice(0, 200) : '';
   return { state, town, address };
@@ -82,19 +84,20 @@ type Located = { state: string; town: string; address: string; map_url: string }
 /** The place a listing shows: its own when it has a state or town, else the store's, else none. */
 export function placeOf(p: Located, s: Pick<Settings, 'seo'>): Place | null {
   if (p.state || p.town) return { state: p.state, town: p.town, address: p.address, mapUrl: p.map_url, fromStore: false };
+  // At the store's place; a street address or map link of its own still shows.
   const seo = s.seo;
   const state = seo.country === 'MY' ? stateCode(seo.region) : '';
   const town = (seo.city ?? '').trim();
   if (!state && !town) return null;
-  return { state, town, address: '', mapUrl: '', fromStore: true };
+  return { state, town, address: p.address ?? '', mapUrl: p.map_url ?? '', fromStore: true };
 }
 
 export const placeLabel = (pl: Place, lang: 'en' | 'ms') => [pl.town, stateName(pl.state, lang)].filter(Boolean).join(', ');
 
-/** The owner's map link, else a Google Maps search for the place. */
-export function mapsHref(pl: Place): string {
+/** The owner's map link, else a Google Maps search for the place ("Malaysia" added for Malaysian stores). */
+export function mapsHref(pl: Place, country = 'MY'): string {
   if (pl.mapUrl) return pl.mapUrl;
-  const q = [pl.address, pl.town, stateName(pl.state, 'en'), 'Malaysia'].filter(Boolean).join(', ');
+  const q = [pl.address, pl.town, stateName(pl.state, 'en'), country === 'MY' ? 'Malaysia' : ''].filter(Boolean).join(', ');
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 }
 
@@ -114,3 +117,17 @@ export function placeText(p: Pick<Located, 'state' | 'town'>): string {
   const st = STATES.find((s) => s.code === p.state);
   return [p.town, st?.en, st && st.ms !== st.en ? st.ms : ''].filter(Boolean).join(' ');
 }
+
+/** A town that is the store's own town (no state given) is at the store's state: one-shop stores stay one place. */
+export function normaliseLocation<L extends { state: string; town: string }>(l: L, s: Pick<Settings, 'seo'>): L {
+  if (l.state || !l.town || s.seo.country !== 'MY') return l;
+  const home = placeOf({ state: '', town: '', address: '', map_url: '' }, s);
+  if (home?.state && home.town && home.town.toLowerCase() === l.town.trim().toLowerCase()) return { ...l, state: home.state };
+  return l;
+}
+
+/** Search words of listings at the store's own place. */
+export const storePlaceText = (s: Pick<Settings, 'seo'>) => {
+  const home = placeOf({ state: '', town: '', address: '', map_url: '' }, s);
+  return home ? placeText(home) : '';
+};

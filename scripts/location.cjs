@@ -88,6 +88,9 @@ sections.buyers = async (browser) => {
   log('# Buyers: listing page, cards, filters');
   const p = await (await browser.newContext()).newPage();
   sql("UPDATE products SET state = '', town = '', address = '', map_url = '', place_text = ''");
+  // Saving Search & AI makes the site re-check its places (as any owner save does).
+  await state.owner.goto(`${BASE}/admin/seo`);
+  await Promise.all([state.owner.waitForLoadState('networkidle'), state.owner.click('form[action="/admin/seo"] button[type=submit]')]);
   const all = rows('SELECT id, slug FROM products WHERE published = 1 ORDER BY id');
   const [A, B, C] = all;
   // One shop in Kota Bharu: the place shows on listings, but no filter and no town on cards.
@@ -96,9 +99,12 @@ sections.buyers = async (browser) => {
   await p.goto(`${BASE}/products`);
   ok(!(await p.$('select[name=state]')) && !(await p.$('.card-place')), 'One shop: no place filter, no town on cards');
 
-  sql(`UPDATE products SET state = 'png', town = 'Georgetown', address = '1 Lebuh <b>Pantai</b>', map_url = 'https://maps.app.goo.gl/abc', place_text = 'Georgetown Penang Pulau Pinang' WHERE id = ${A.id}`);
-  sql(`UPDATE products SET state = 'jhr', town = 'Johor Bahru', place_text = 'Johor Bahru Johor' WHERE id = ${B.id}`);
+  // A town with no state (as a CSV import can leave it); then places set through the admin, which also
+  // makes the site check again whether listings are in several places.
   sql(`UPDATE products SET town = 'Ipoh', place_text = 'Ipoh' WHERE id = ${C.id}`);
+  await post(state.owner, '/admin/products/bulk', { action: 'location', state: 'png', town: 'Georgetown', ids: String(A.id) });
+  await post(state.owner, '/admin/products/bulk', { action: 'location', state: 'jhr', town: 'Johor Bahru', ids: String(B.id) });
+  sql(`UPDATE products SET address = '1 Lebuh <b>Pantai</b>', map_url = 'https://maps.app.goo.gl/abc' WHERE id = ${A.id}`);
   const rest = all.length - 3;
   await p.goto(`${BASE}/products`);
   const states = await p.$$eval('select[name=state] option', (os) => os.map((o) => [o.value, o.textContent.trim()]));
@@ -181,12 +187,13 @@ sections.csv = async (browser) => {
     'Bad map link,10,Ceramics,Johor,Muar,,javascript:alert(1),',
     'Rumah Lama,300000,Ceramics,,,,,"Lokasi: No 5, Jalan Sultan, 15000 Kota Bharu, Kelantan | Brand: Teak"',
     'Bandar sahaja,100,Ceramics,,Ipoh,,,',
+    'Kedai sendiri,100,Ceramics,,Kota Bharu,,,',
   ].join('\n'));
   await o.goto(BASE + '/admin/import', { waitUntil: 'networkidle' });
   await o.setInputFiles('input[name=file]', file);
   await Promise.all([o.waitForNavigation(), o.click('.import-grid button[type=submit]')]);
   const preview = (await o.textContent('main')).replace(/\s+/g, ' ');
-  ok(/3\s*new/.test(await o.textContent('.import-counts')) && preview.includes('Atlantis') && preview.includes('https://'), 'Unknown state and a bad map link are row problems: ' + (await o.textContent('.import-counts')).replace(/\s+/g, ' ').trim());
+  ok(/4\s*new/.test(await o.textContent('.import-counts')) && preview.includes('Atlantis') && preview.includes('https://'), 'Unknown state and a bad map link are row problems: ' + (await o.textContent('.import-counts')).replace(/\s+/g, ' ').trim());
   await o.click('[data-import-start]');
   await o.waitForSelector('[data-import-result]:not([hidden])', { timeout: 30000 });
   const got = (title) => rows(`SELECT state, town, address, specs FROM products WHERE title = '${esc(title)}'`)[0];
@@ -196,6 +203,18 @@ sections.csv = async (browser) => {
   ok(r && r.state === 'kel' && r.town === 'Kota Bharu' && r.address === 'No 5, Jalan Sultan, 15000 Kota Bharu' && !r.specs.includes('Lokasi'), 'A "Lokasi" detail line goes into the location, not specifications');
   r = got('Bandar sahaja');
   ok(r && r.state === '' && r.town === 'Ipoh', 'A town without a state stays a town only');
+  r = got('Kedai sendiri');
+  ok(r && r.state === 'kel' && r.town === 'Kota Bharu', "A CSV town that is the store's own town gets the store's state");
+  // A service's "Location" line is its Area covered, not its town.
+  fs.writeFileSync(file, ['title,price,type,details', 'Servis aircond,80,service,"Location: Kota Bharu and nearby"'].join('\n'));
+  await o.goto(BASE + '/admin/import', { waitUntil: 'networkidle' });
+  await o.setInputFiles('input[name=file]', file);
+  await Promise.all([o.waitForNavigation(), o.click('.import-grid button[type=submit]')]);
+  await o.click('[data-import-start]');
+  await o.waitForSelector('[data-import-result]:not([hidden])', { timeout: 30000 });
+  const sv = rows("SELECT town, attrs FROM products WHERE title = 'Servis aircond'")[0];
+  ok(sv && sv.town === '' && JSON.parse(sv.attrs).area === 'Kota Bharu and nearby', "A service's Location line stays its Area covered");
+
 };
 
 sections.upgrade = async () => {
@@ -215,7 +234,7 @@ sections.upgrade = async () => {
   for (const id of ids) await o.request.post(BASE + '/admin/products/bulk', { form: { action: 'category', category_id: String(cat), ids: id }, headers: { origin: BASE }, maxRedirects: 0 });
   const got = (t) => rows(`SELECT state, town, address, attrs, specs, place_text FROM products WHERE title = '${t}'`)[0];
   let r = got('Rumah A');
-  ok(r.state === '' && r.town === 'Kota Bharu' && r.address === '', '"Kota Bharu" → town');
+  ok(r.state === 'kel' && r.town === 'Kota Bharu' && r.address === '', '"Kota Bharu" (the store\'s own town) → town, with the store\'s state');
   r = got('Rumah B');
   ok(r.state === 'kel' && r.town === 'Kota Bharu' && r.address === '' && r.place_text.includes('Kelantan'), '"Kota Bharu, Kelantan" → state and town, searchable');
   r = got('Rumah C');
@@ -232,6 +251,38 @@ sections.upgrade = async () => {
   ok(JSON.stringify(rows("SELECT state, town, address, attrs, specs FROM products WHERE slug LIKE 'rumah-%' ORDER BY id")) === before, 'Running again changes nothing');
   await o.goto(`${BASE}/admin/products/${ids[1]}`);
   ok(!(await o.$('[name$="_location"]')), 'The property form has no Location detail any more');
+};
+
+sections.review = async (browser) => {
+  log('# Fixes from the review');
+  const o = state.owner;
+  const loc = (id) => rows(`SELECT state, town, address, map_url, place_text FROM products WHERE id = ${id}`)[0];
+  const { A } = state;
+  sql(`UPDATE products SET state = 'png', town = 'Georgetown', address = '1 Lebuh Pantai', map_url = 'https://maps.app.goo.gl/abc', place_text = 'Georgetown Penang Pulau Pinang' WHERE id = ${A.id}`);
+  // Duplicate keeps the place.
+  await post(o, `/admin/products/${A.id}/duplicate`, {});
+  const copy = rows(`SELECT id FROM products WHERE id <> ${A.id} AND title LIKE (SELECT title FROM products WHERE id = ${A.id}) || '%' ORDER BY id DESC LIMIT 1`)[0];
+  const c = loc(copy.id);
+  ok(c.state === 'png' && c.town === 'Georgetown' && c.address === '1 Lebuh Pantai' && c.map_url === 'https://maps.app.goo.gl/abc', 'Duplicate keeps the place');
+  // Bulk Set location clears the old street address and map link.
+  await post(o, '/admin/products/bulk', { action: 'location', state: 'jhr', town: 'Muar', ids: String(copy.id) });
+  const b = loc(copy.id);
+  ok(b.state === 'jhr' && b.town === 'Muar' && b.address === '' && b.map_url === '', 'Bulk Set location clears the old address and map link');
+  // An address without a town shows, at the store's town.
+  const X = rows("SELECT id, slug FROM products WHERE published = 1 AND state = '' AND town = '' ORDER BY id LIMIT 1")[0];
+  sql(`UPDATE products SET address = 'Lot 3, Jalan Hamzah' WHERE id = ${X.id}`);
+  const p = await (await browser.newContext()).newPage();
+  await p.goto(`${BASE}/p/${X.slug}`);
+  ok((await p.textContent('[data-place]')).includes('Kota Bharu, Kelantan') && (await p.textContent('[data-place-address]')).includes('Lot 3, Jalan Hamzah'), 'An address without a town shows, with the store\'s town');
+  // Listings at the store's place are found by its town (after Search & AI is saved).
+  await o.goto(`${BASE}/admin/seo`);
+  await o.fill('input[name=city]', 'Kota Bharu');
+  await o.fill('input[name=region]', 'Kelantan');
+  await Promise.all([o.waitForLoadState('networkidle'), o.click('form[action="/admin/seo"] button[type=submit]')]);
+  const Y = rows("SELECT slug, place_text FROM products WHERE published = 1 AND state = '' AND town = '' ORDER BY id DESC LIMIT 1")[0];
+  ok(Y.place_text.includes('Kelantan'), 'Listings at the store get the store\'s place in their search words');
+  ok((await searchSlugs(p, 'kelantan')).includes(Y.slug), 'Searching the store\'s state finds listings at the store');
+  await p.context().close();
 };
 
 (async () => {

@@ -1,9 +1,9 @@
-import { cleanMapUrl, parseOldLocation, stateCode, stateName } from './location';
+import { cleanMapUrl, normaliseLocation, parseOldLocation, stateCode, stateName } from './location';
 import { msg, type T } from './i18n';
 import type { ProductInput, VariantInput } from './save';
 import { parseFaqs, parseSpecLines } from './save';
 import { KINDS, fieldForLabel, isKind, kindOf, parseAttrs, type Kind } from './kinds';
-import type { Category, ProductImage, ProductRow, Variant } from './types';
+import type { Category, ProductImage, ProductRow, Settings, Variant } from './types';
 import { AVAILABILITY, parseMoney, parseSpecs } from './util';
 import { WORDING_PRESETS } from './wording';
 
@@ -121,7 +121,7 @@ type Existing = Map<string, ProductRow>; // by id and by slug
  * Validates the sheet and works out what each row will do. Writes nothing.
  * Columns missing from the header keep the product's current values.
  */
-export function planImport(rows: string[][], existingById: Existing, existingBySlug: Existing, categories: Category[], t: T, defaultKind = 'general', country = 'MY'): { header: string[]; plan: PlannedRow[]; fatal: string | null } {
+export function planImport(rows: string[][], existingById: Existing, existingBySlug: Existing, categories: Category[], t: T, defaultKind = 'general', country = 'MY', home?: Pick<Settings, 'seo'>): { header: string[]; plan: PlannedRow[]; fatal: string | null } {
   if (!rows.length) return { header: [], plan: [], fatal: t('The file is empty.') };
   const header = rows[0].map((h) => h.trim().toLowerCase().replace(/\s+/g, '_'));
   if (!header.includes('title') && !header.includes('id') && !header.includes('slug')) {
@@ -210,8 +210,9 @@ export function planImport(rows: string[][], existingById: Existing, existingByS
       const attrs: Record<string, string> = {};
       for (const [label, value] of parseSpecLines(get('details'), /\|/)) {
         const f = fieldForLabel(kind, label);
-        // Old files: property's former "Location" detail goes into the location (template 1.11).
-        if (/^(location|lokasi|alamat|address)$/i.test(label.trim()) && value) {
+        // Old files: property's former "Location" detail goes into the location (template 1.11), unless the type
+        // has a field of its own for it (a service's "Area covered").
+        if (!f && /^(location|lokasi|alamat|address)$/i.test(label.trim()) && value) {
           if (!get('state') && !get('town')) oldPlace = parseOldLocation(value);
           continue;
         }
@@ -239,7 +240,7 @@ export function planImport(rows: string[][], existingById: Existing, existingByS
         loc.map_url = cleanMapUrl(v);
         if (v && !loc.map_url) errors.push(t('Map link “{value}” must start with https://.', { value: v.slice(0, 60) }));
       }
-      input.location = loc;
+      input.location = home ? normaliseLocation(loc, home) : loc;
     }
     const privateFields: PlannedRow['privateFields'] = {};
     if (has('lowest_price')) {

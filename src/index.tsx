@@ -15,7 +15,8 @@ import { site } from './routes/site';
 import { MessagePage } from './views/site/about';
 import { reviewSummary, reviewsPublic } from './lib/reviews';
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
-import { assistantOn, isAssistantPath, oauthOptions } from './lib/assistant';
+import { assistantOn, bump, day, hour, isAssistantPath, oauthOptions } from './lib/assistant';
+import { authorize } from './routes/authorize';
 import { mcpHandler } from './lib/mcp';
 
 const app = new Hono<AppEnv>();
@@ -89,6 +90,7 @@ app.use('*', async (c, next) => {
 app.route('/api/hub', hub);
 app.route('/api', api);
 app.route('/admin', admin);
+app.route('/authorize', authorize);
 app.route('/', site);
 
 app.notFound(async (c) => {
@@ -125,6 +127,15 @@ const appFetch = (req: Request, env: AppEnv['Bindings'], ctx: ExecutionContext) 
  * /register and its /.well-known documents, and passes /authorize (and everything else) to the app.
  * While the feature is off these addresses go straight to the app, which answers 404.
  */
+/**
+ * New AI apps a store accepts: 3 an hour from one address, 10 a day in all (free plan: each one is
+ * a KV write). Checked before the OAuth library, so a refused registration writes nothing to KV.
+ */
+async function registrationAllowed(db: D1Database, req: Request) {
+  const ip = req.headers.get('cf-connecting-ip') ?? 'local';
+  return (await bump(db, `register-ip:${ip}`, hour(), 3)) && (await bump(db, 'register', day(), 10));
+}
+
 const providers = new Map<string, OAuthProvider<AppEnv['Bindings']>>();
 function oauthFor(origin: string) {
   let p = providers.get(origin);
@@ -138,7 +149,12 @@ function oauthFor(origin: string) {
 export default {
   fetch: async (req: Request, env: AppEnv['Bindings'], ctx: ExecutionContext) => {
     const url = new URL(req.url);
-    if (isAssistantPath(url.pathname) && assistantOn(env, await getSettings(env.DB))) return oauthFor(url.origin).fetch(req, env, ctx);
+    if (isAssistantPath(url.pathname) && assistantOn(env, await getSettings(env.DB))) {
+      if (url.pathname === '/register' && req.method === 'POST' && !(await registrationAllowed(env.DB, req))) {
+        return Response.json({ error: 'too_many_requests', error_description: 'Too many new connections today. Try again later.' }, { status: 429, headers: { 'retry-after': '3600' } });
+      }
+      return oauthFor(url.origin).fetch(req, env, ctx);
+    }
     return appFetch(req, env, ctx);
   },
   // Daily free-tier check and clean-up of old visit and activity rows (see "triggers" in wrangler.jsonc).

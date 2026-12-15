@@ -155,7 +155,8 @@ admin.post('/login', async (c) => {
   ]);
   await createSession(c, user.id);
   const next = String(body.next ?? '');
-  return c.redirect(next.startsWith('/admin') && !next.startsWith('//') ? next : '/admin');
+  // Back to where the login was asked for: an admin page, or an AI app's approval page (template 1.12).
+  return c.redirect((next.startsWith('/admin') || next.startsWith('/authorize?')) && !next.startsWith('//') ? next : '/admin');
 });
 /**
  * A salesperson may sign in only while the hub has the sales team switched on, the store is still

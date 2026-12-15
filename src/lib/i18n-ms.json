@@ -1048,5 +1048,16 @@
  "Open in Maps": "Buka di Peta",
  "Where the {one} is: a Malaysian state (English or Malay name), a town, an optional street address and a map link starting with https://. Leave them empty for the store’s own place.": "Lokasi {one}: negeri di Malaysia (nama Inggeris atau Melayu), bandar, alamat jalan (pilihan) dan pautan peta yang bermula dengan https://. Biarkan kosong untuk lokasi kedai sendiri.",
  "State “{value}” is not a state of Malaysia.": "Negeri “{value}” bukan negeri di Malaysia.",
- "Map link “{value}” must start with https://.": "Pautan peta “{value}” mesti bermula dengan https://."
+ "Map link “{value}” must start with https://.": "Pautan peta “{value}” mesti bermula dengan https://.",
+ "This connection request is not valid. Start again from your AI app.": "Permintaan sambungan ini tidak sah. Mulakan semula dari aplikasi AI anda.",
+ "A support sign-in cannot connect an AI app. The person connecting signs in with their own login.": "Log masuk sokongan tidak boleh menyambungkan aplikasi AI. Orang yang menyambung perlu log masuk dengan akaun mereka sendiri.",
+ "Ask the owner of the store to allow you to connect an AI assistant (Sales team page).": "Minta pemilik kedai membenarkan anda menyambungkan pembantu AI (halaman Pasukan jualan).",
+ "{app} wants to manage your {many} and read your numbers.": "{app} mahu mengurus {many} anda dan membaca angka kedai anda.",
+ "Find, add, change, show or hide, and delete {many}": "Cari, tambah, ubah, papar atau sembunyi, dan padam {many}",
+ "See recent views and enquiries": "Lihat tontonan dan pertanyaan terkini",
+ "Only what you can do in the admin yourself": "Hanya apa yang anda sendiri boleh buat dalam admin",
+ "Signed in as {who}. You can disconnect it at any time on the AI assistant page of your admin.": "Log masuk sebagai {who}. Anda boleh memutuskannya bila-bila masa di halaman Pembantu AI dalam admin anda.",
+ "Allow": "Benarkan",
+ "Deny": "Tolak",
+ "Go to the admin": "Pergi ke admin"
 }

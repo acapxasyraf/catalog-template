@@ -1,8 +1,9 @@
+import { cleanMapUrl, normaliseLocation, parseOldLocation, stateCode, stateName } from './location';
 import { msg, type T } from './i18n';
 import type { ProductInput, VariantInput } from './save';
 import { parseFaqs, parseSpecLines } from './save';
 import { KINDS, fieldForLabel, isKind, kindOf, parseAttrs, type Kind } from './kinds';
-import type { Category, ProductImage, ProductRow, Variant } from './types';
+import type { Category, ProductImage, ProductRow, Settings, Variant } from './types';
 import { AVAILABILITY, parseMoney, parseSpecs } from './util';
 import { WORDING_PRESETS } from './wording';
 
@@ -47,6 +48,7 @@ export const toCsv = (rows: unknown[][]) => '﻿' + rows.map((r) => r.map(cell).
 export const COLUMNS = [
   'id', 'slug', 'title', 'summary', 'description', 'category', 'price', 'compare_price', 'availability', 'sku',
   'featured', 'published', 'specs', 'images', 'option1_name', 'option2_name', 'variants', 'type', 'details',
+  'state', 'town', 'address', 'map_link',
   'lowest_price', 'private_note',
 ] as const;
 
@@ -63,12 +65,13 @@ export const COLUMN_HELP: [string, string][] = [
   ['variants', msg('One entry per option, separated by |. Each entry: values; price; availability; SKU. Example: Small / Blue; 45.00; in_stock; VAS-S-B | Large / Blue; 65.00; low_stock; VAS-L-B')],
   ['type', msg('Listing type: general, vehicle, electronics, fashion, food, property, service or rental. Leave empty to use the category’s type.')],
   ['details', msg('Detail fields of the type, Label: value pairs separated by |, e.g. Make: Toyota | Year: 2019 | Mileage: 45000. Labels the type does not have are kept as specifications.')],
+  ['state, town, address, map_link', msg('Where the {one} is: a Malaysian state (English or Malay name), a town, an optional street address and a map link starting with https://. Leave them empty for the store’s own place.')],
   ['lowest_price, private_note', msg('Only for you and your sales team; buyers never see them.')],
 ];
 
 const fmtMoney = (c: number | null) => (c === null ? '' : (c / 100).toFixed(2));
 
-export function exportRow(origin: string, p: ProductRow & { category_name?: string | null }, images: ProductImage[], variants: Variant[], kind: Kind) {
+export function exportRow(origin: string, p: ProductRow & { category_name?: string | null }, images: ProductImage[], variants: Variant[], kind: Kind, lang: 'en' | 'ms' = 'en') {
   const attrs = parseAttrs(p.attrs);
   const details = kind.fields.filter((f) => attrs[f.key]).map((f) => `${f.label.en}: ${attrs[f.key]}`).join(' | ');
   const imageRefs = images.map((i) => (i.key.startsWith('ph:') ? i.key : `${origin}/media/${i.key}`));
@@ -80,6 +83,7 @@ export function exportRow(origin: string, p: ProductRow & { category_name?: stri
     p.availability, p.sku, p.featured ? 'yes' : 'no', p.published ? 'yes' : 'no',
     parseSpecs(p.specs).map(([k, v]) => `${k}: ${v}`).join(' | '), imageRefs.join(' | '), p.option1_name, p.option2_name, variantText,
     p.kind, details,
+    stateName(p.state ?? '', lang), p.town ?? '', p.address ?? '', p.map_url ?? '',
     fmtMoney(p.lowest_cents ?? null), p.private_note ?? '',
   ];
 }
@@ -117,7 +121,7 @@ type Existing = Map<string, ProductRow>; // by id and by slug
  * Validates the sheet and works out what each row will do. Writes nothing.
  * Columns missing from the header keep the product's current values.
  */
-export function planImport(rows: string[][], existingById: Existing, existingBySlug: Existing, categories: Category[], t: T, defaultKind = 'general'): { header: string[]; plan: PlannedRow[]; fatal: string | null } {
+export function planImport(rows: string[][], existingById: Existing, existingBySlug: Existing, categories: Category[], t: T, defaultKind = 'general', country = 'MY', home?: Pick<Settings, 'seo'>): { header: string[]; plan: PlannedRow[]; fatal: string | null } {
   if (!rows.length) return { header: [], plan: [], fatal: t('The file is empty.') };
   const header = rows[0].map((h) => h.trim().toLowerCase().replace(/\s+/g, '_'));
   if (!header.includes('title') && !header.includes('id') && !header.includes('slug')) {
@@ -129,6 +133,7 @@ export function planImport(rows: string[][], existingById: Existing, existingByS
   rows.slice(1).forEach((r, idx) => {
     const get = (c: string) => (has(c) ? (r[header.indexOf(c)] ?? '').trim() : '');
     const errors: string[] = [];
+    let oldPlace: ReturnType<typeof parseOldLocation> | null = null;
     const idText = get('id');
     const existing = (idText && existingById.get(idText)) || (get('slug') && existingBySlug.get(get('slug').toLowerCase())) || null;
     if (idText && !existingById.get(idText)) errors.push(t('Nothing with id {id}.', { id: idText }));
@@ -205,10 +210,37 @@ export function planImport(rows: string[][], existingById: Existing, existingByS
       const attrs: Record<string, string> = {};
       for (const [label, value] of parseSpecLines(get('details'), /\|/)) {
         const f = fieldForLabel(kind, label);
+        // Old files: property's former "Location" detail goes into the location (template 1.11), unless the type
+        // has a field of its own for it (a service's "Area covered").
+        if (!f && /^(location|lokasi|alamat|address)$/i.test(label.trim()) && value) {
+          if (!get('state') && !get('town')) oldPlace = parseOldLocation(value);
+          continue;
+        }
         if (f) attrs[f.key] = value;
         else if (value) input.specs = [...input.specs, [label, value]];
       }
       input.attrs = attrs;
+    }
+    // Where it is (template 1.11): only the columns given change; the rest keeps its value.
+    const locCols = ['state', 'town', 'address', 'map_link'].filter(has);
+    if (locCols.length || oldPlace) {
+      const was = existing ? { state: existing.state ?? '', town: existing.town ?? '', address: existing.address ?? '', map_url: existing.map_url ?? '' } : { state: '', town: '', address: '', map_url: '' };
+      const loc = { ...was };
+      if (oldPlace) Object.assign(loc, { state: oldPlace.state, town: oldPlace.town, address: oldPlace.address });
+      if (has('state')) {
+        const v = get('state');
+        const code = country === 'MY' ? stateCode(v) : '';
+        if (v && country === 'MY' && !code) errors.push(t('State “{value}” is not a state of Malaysia.', { value: v }));
+        if (v || !oldPlace) loc.state = code;
+      }
+      if (has('town') && (get('town') || !oldPlace)) loc.town = get('town').slice(0, 60);
+      if (has('address') && (get('address') || !oldPlace)) loc.address = get('address').slice(0, 200);
+      if (has('map_link')) {
+        const v = get('map_link');
+        loc.map_url = cleanMapUrl(v);
+        if (v && !loc.map_url) errors.push(t('Map link “{value}” must start with https://.', { value: v.slice(0, 60) }));
+      }
+      input.location = home ? normaliseLocation(loc, home) : loc;
     }
     const privateFields: PlannedRow['privateFields'] = {};
     if (has('lowest_price')) {

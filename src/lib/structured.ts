@@ -1,3 +1,4 @@
+import { placeOf, stateName, type Place } from './location';
 /**
  * Structured data (schema.org JSON-LD) for search engines and AI assistants.
  *
@@ -324,11 +325,30 @@ export function productNode({ s, p, images, variants, kind, attrs, url, origin }
     additionalProperty: extra,
     offers,
   };
+  // Where it is (template 1.11): its own place, or the store's entry for listings at the store.
+  const pl = placeOf(p, s);
   if (isService) {
     node.provider = { '@id': storeId(origin) };
-    if (!node.areaServed && s.seo.areaServed) node.areaServed = s.seo.areaServed;
+    if (pl && !pl.fromStore) node.areaServed = placeNode(pl, s);
+    else if (!node.areaServed && s.seo.areaServed) node.areaServed = s.seo.areaServed;
+  } else if (offers && pl) {
+    offers.availableAtOrFrom = pl.fromStore && !pl.address ? { '@id': storeId(origin) } : placeNode(pl, s);
   }
   return node;
+}
+
+/** A listing's own place as schema.org Place (street address only if the owner gave one). */
+function placeNode(pl: Place, s: Settings): Node {
+  return {
+    '@type': 'Place',
+    address: {
+      '@type': 'PostalAddress',
+      streetAddress: pl.address || undefined,
+      addressLocality: pl.town || undefined,
+      addressRegion: stateName(pl.state, 'en') || undefined,
+      addressCountry: s.seo.country || 'MY',
+    },
+  };
 }
 
 /** A short description from a listing's key facts, for listings without a summary. */

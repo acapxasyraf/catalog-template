@@ -10,7 +10,7 @@ import { defaultText, isLang, tr, ui } from '../lib/i18n';
 import { isStale, refreshUsage, uploadsBlocked, type UsageSnapshot } from '../lib/usage';
 import { ensureListingsCurrent, refreshListings } from '../lib/listings';
 import { deleteImage, deleteUnusedImages, fetchImage, putImage, UserError } from '../lib/media';
-import {
+import { syncStorePlaceText,
   getProductById, listCategories, listProducts, matchingIds, productImages, productVariants,
 } from '../lib/products';
 import { parseFaqs, parseFaqText, parseSpecLines, upsertProduct, type ProductInput, type VariantInput } from '../lib/save';
@@ -24,6 +24,11 @@ import { AVAILABILITY, clampInt, isHexColor, parseMoney, parseSpecs, slugify } f
 import { AVAILABILITY_KEYS, DEFAULT_WORDING, DEFAULT_WORDING_MS, WORDING_PRESETS, matchingPreset, words } from '../lib/wording';
 import { AuthPage } from '../views/admin/layout';
 import { AccountPage, CategoriesPage, Dashboard, ProductForm, ProductsList, SettingsPage } from '../views/admin/pages';
+import { cleanMapUrl, placeText, stateCode, storePlaceText } from '../lib/location';
+
+/** Towns already used on listings, suggested on the listing form (template 1.11). */
+const usedTowns = async (db: D1Database) =>
+  (await db.prepare("SELECT DISTINCT town FROM products WHERE town <> '' ORDER BY town COLLATE NOCASE LIMIT 200").all<{ town: string }>()).results.map((r) => r.town);
 import { ImportPage, ImportPreview } from '../views/admin/import';
 import { InboxPage, UsagePage } from '../views/admin/inbox';
 import { AppearancePage } from '../views/admin/appearance';
@@ -465,7 +470,7 @@ admin.get('/products', async (c) => {
   return c.html(<ProductsList s={c.get('settings')} url={url} filters={f} categories={categories} result={result} notice={notice(c)} team={team} />);
 });
 
-const BULK_ACTIONS = ['publish', 'unpublish', 'feature', 'unfeature', 'availability', 'category', 'delete'] as const;
+const BULK_ACTIONS = ['publish', 'unpublish', 'feature', 'unfeature', 'availability', 'category', 'location', 'delete'] as const;
 
 admin.post('/products/bulk', async (c) => {
   const db = c.env.DB;
@@ -488,6 +493,18 @@ admin.post('/products/bulk', async (c) => {
   if (action !== 'feature' && action !== 'unfeature') announce(c, await slugsOf(db, ids.slice(0, 1000)));
   const marks = (n: number) => Array(n).fill('?').join(',');
 
+  if (action === 'location') {
+    const st = c.get('settings');
+    const town = one('town').trim().slice(0, 60);
+    let state = st.seo.country === 'MY' ? stateCode(one('state')) : '';
+    if (st.seo.country === 'MY' && !state && town) state = stateCode(st.seo.region);
+    // A new place: the old street address and map link no longer apply.
+    for (const ch of chunks) await db.batch(ch.map((pid) => db.prepare("UPDATE products SET state = ?, town = ?, address = '', map_url = '', place_text = ? WHERE id = ?").bind(state, town, placeText({ state, town }), pid)));
+    await syncStorePlaceText(db, storePlaceText(st));
+    back.set('n', 'bulk');
+    back.set('count', String(ids.length));
+    return c.redirect(`/admin/products?${back}`);
+  }
   if (action === 'delete') {
     const keys: string[] = [];
     for (const ch of chunks) {
@@ -537,7 +554,7 @@ admin.get('/products/export.csv', async (c) => {
   const imgs = groupBy(images.results as ProductImage[]);
   const vars = groupBy(variants.results as Variant[]);
   const s = c.get('settings');
-  const rows = (products.results as ProductRow[]).map((p) => exportRow(origin, p, imgs.get(p.id) ?? [], vars.get(p.id) ?? [], kindOf(p, s.defaultKind)));
+  const rows = (products.results as ProductRow[]).map((p) => exportRow(origin, p, imgs.get(p.id) ?? [], vars.get(p.id) ?? [], kindOf(p, s.defaultKind), ui(s).lang));
   const date = new Date().toISOString().slice(0, 10);
   return c.body(toCsv([[...COLUMNS], ...rows]), 200, {
     'Content-Type': 'text/csv; charset=utf-8',
@@ -576,14 +593,14 @@ async function lookupExisting(db: D1Database, rows: string[][], header: string[]
   return { byId: new Map(found.map((p) => [String(p.id), p])), bySlug: new Map(found.map((p) => [p.slug.toLowerCase(), p])) };
 }
 
-async function planFor(db: D1Database, t: T, csv: string, from = 0, to = Infinity, defaultKind = 'general') {
+async function planFor(db: D1Database, t: T, csv: string, from = 0, to = Infinity, defaultKind = 'general', country = 'MY', home?: Pick<Settings, 'seo'>) {
   const rows = parseCsv(csv);
   if (rows.length - 1 > MAX_IMPORT_ROWS) return { fatal: t('The file has {n} rows. Import at most {max} at a time; split larger sheets into several files.', { n: rows.length - 1, max: MAX_IMPORT_ROWS }), plan: [] as PlannedRow[], total: 0 };
   const header = (rows[0] ?? []).map((h) => h.trim().toLowerCase().replace(/\s+/g, '_'));
   const body = rows.slice(1);
   const slice = body.slice(from, to);
   const [existing, categories] = await Promise.all([lookupExisting(db, slice, header), listCategories(db, false)]);
-  const res = planImport([rows[0] ?? [], ...slice], existing.byId, existing.bySlug, categories, t, defaultKind);
+  const res = planImport([rows[0] ?? [], ...slice], existing.byId, existing.bySlug, categories, t, defaultKind, country, home);
   res.plan.forEach((p) => (p.line += from));
   return { fatal: res.fatal, plan: res.plan, total: body.length };
 }
@@ -598,7 +615,7 @@ admin.post('/import', async (c) => {
   if (!(file instanceof File) || file.size === 0) return c.html(<ImportPage s={s} error={t('Choose a CSV file to import.')} />, 400);
   if (file.size > 5 * 1024 * 1024) return c.html(<ImportPage s={s} error={t('The file is larger than 5 MB. Split it into smaller files.')} />, 400);
   const text = await file.text();
-  const { fatal, plan, total } = await planFor(c.env.DB, t, text, 0, Infinity, c.get('settings').defaultKind);
+  const { fatal, plan, total } = await planFor(c.env.DB, t, text, 0, Infinity, c.get('settings').defaultKind, c.get('settings').seo.country, c.get('settings'));
   if (fatal) return c.html(<ImportPage s={s} error={fatal} />, 400);
   const token = crypto.randomUUID();
   await c.env.MEDIA.put(`imports/${token}.csv`, text, { httpMetadata: { contentType: 'text/csv' } });
@@ -670,7 +687,7 @@ admin.post('/import/apply', async (c) => {
   const offset = Math.max(0, Number(body.offset) || 0);
   const budget = { left: STEP_BUDGET - 4 };
   // Plan a generous slice; stop early when the call budget runs low.
-  const { plan, total } = await planFor(db, t, csv, offset, offset + 25, c.get('settings').defaultKind);
+  const { plan, total } = await planFor(db, t, csv, offset, offset + 25, c.get('settings').defaultKind, c.get('settings').seo.country, c.get('settings'));
   const out = { created: 0, updated: 0, failed: 0, errors: [] as { line: number; message: string }[], warnings: [] as string[] };
   const cats = new Map<string, number>();
   const saved: number[] = [];
@@ -721,6 +738,7 @@ admin.post('/import/apply', async (c) => {
     const user = c.get('user');
     await logActivity(db, user.support ? 'support' : 'owner', 'import', `${total} rows${user.support ? ` · ${user.support}` : ''}`).run();
   }
+  await syncStorePlaceText(db, storePlaceText(s));
   return c.json({ ...out, next: next >= total ? null : next, done: Math.min(next, total), total });
 });
 
@@ -731,7 +749,7 @@ admin.post('/import/apply', async (c) => {
 admin.get('/products/new', async (c) => {
   const categories = await listCategories(c.env.DB, false);
   const s = c.get('settings');
-  return c.html(<ProductForm s={s} p={null} images={[]} variants={[]} categories={categories} uploadsBlocked={!!uploadsBlocked(s.admin?.usage, s.usageGuard)} />);
+  return c.html(<ProductForm s={s} p={null} images={[]} variants={[]} categories={categories} towns={await usedTowns(c.env.DB)} uploadsBlocked={!!uploadsBlocked(s.admin?.usage, s.usageGuard)} />);
 });
 
 function readVariants(body: Record<string, unknown>): VariantInput[] {
@@ -821,6 +839,15 @@ async function saveProduct(c: C, id: number | null) {
     const v = str(`attr_${kind.id}_${f.key}`, 300);
     if (v) attrs[f.key] = v;
   }
+  // Where it is (template 1.11). A town with "Same as the store" means the store's state.
+  const mapRaw = str('map_url', 600);
+  const map_url = cleanMapUrl(mapRaw);
+  if (mapRaw && !map_url) return fail(t('Use a map link that starts with https://'));
+  const inMy = s.seo.country === 'MY';
+  const town = str('town', 60);
+  let state = inMy ? stateCode(str('state', 10)) : '';
+  if (inMy && !state && town) state = stateCode(s.seo.region);
+  const location = { state, town, address: str('address', 200), map_url };
   let specs = parseSpecLines(str('specs'));
   if (id) {
     const before = await getProductById(db, id);
@@ -867,6 +894,7 @@ async function saveProduct(c: C, id: number | null) {
       option1_name: str('option1_name', 40),
       option2_name: str('option2_name', 40),
       variants,
+      location,
     },
     id,
   );
@@ -876,6 +904,7 @@ async function saveProduct(c: C, id: number | null) {
     await db.prepare('UPDATE products SET lowest_cents = ?, private_note = ? WHERE id = ?').bind(parseMoney(str('lowest_price')), str('private_note', 2000), id).run();
   }
   await refreshListings(db, s, { ids: [id] });
+  await syncStorePlaceText(db, storePlaceText(s));
 
   // Remove photos the admin ticked.
   const existing = await productImages(db, id);
@@ -913,7 +942,7 @@ admin.get('/products/:id{[0-9]+}', async (c) => {
     productEnquiryStats(c.env.DB, id),
   ]);
   const s = c.get('settings');
-  return c.html(<ProductForm s={s} p={p} images={images} variants={variants} categories={categories} enquiries={enquiries} uploadsBlocked={!!uploadsBlocked(s.admin?.usage, s.usageGuard)} notice={notice(c)} />);
+  return c.html(<ProductForm s={s} p={p} images={images} variants={variants} categories={categories} enquiries={enquiries} towns={await usedTowns(c.env.DB)} uploadsBlocked={!!uploadsBlocked(s.admin?.usage, s.usageGuard)} notice={notice(c)} />);
 });
 admin.post('/products/:id{[0-9]+}', async (c) => {
   const id = Number(c.req.param('id'));
@@ -958,6 +987,7 @@ admin.post('/products/:id{[0-9]+}/duplicate', async (c) => {
       option1_name: p.option1_name,
       option2_name: p.option2_name,
       variants: variants.map((v) => ({ option1: v.option1, option2: v.option2, price_cents: v.price_cents, compare_cents: v.compare_cents, sku: '', availability: v.availability })),
+      location: { state: p.state, town: p.town, address: p.address, map_url: p.map_url },
     },
     null,
   );
@@ -1105,6 +1135,8 @@ admin.post('/seo', async (c) => {
   };
   if (next.secondary.faq) next.secondary.faq = next.secondary.faq.replace(/\r\n/g, '\n');
   await saveSettings(c.env.DB, next);
+  // The store's place may have changed: listings at the store follow it (search words, filters).
+  await syncStorePlaceText(c.env.DB, storePlaceText(next));
   return c.redirect('/admin/seo?n=seo');
 });
 

@@ -1,3 +1,5 @@
+import { placeOf } from './lib/location';
+import { multiPlaceCached } from './lib/products';
 import { Hono } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import { REP_COOKIE, REP_DAYS, activeRep } from './lib/team';
@@ -61,6 +63,11 @@ app.use('*', async (c, next) => {
       s.ui.rep = await activeRep(c.env, s, getCookie(c, REP_COOKIE));
       // Reviews (template 1.9): the footer, home and about pages show the shown count and average.
       if (reviewsPublic(c.env, s)) s.ui.reviews = { ...(await reviewSummary(c.env.DB)), open: s.reviews.open };
+      // Listing location (template 1.11): towns on cards and place filters only when listings are in several places.
+      if (!/\.(xml|txt|md|json|csv|webmanifest)$/.test(path) && !path.startsWith('/feeds/')) {
+        const home = placeOf({ state: '', town: '', address: '', map_url: '' }, s);
+        s.ui.multiPlace = await multiPlaceCached(c.env.DB, { state: home?.state ?? '', town: home?.town ?? '' });
+      }
     }
     await next();
     // Visit counts for store pages (see src/lib/visits.ts); after the response, so pages never wait for it.

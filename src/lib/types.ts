@@ -197,6 +197,11 @@ export type ProductRow = {
   category_kind?: string | null;
   /** This listing's own type ('' = its category's). */
   kind: string;
+  /** Where it is (template 1.11): state code, town, street address, map link; empty = the store's place. */
+  state: string;
+  town: string;
+  address: string;
+  map_url: string;
   /** Detail fields of its type, JSON { key: text }. */
   attrs: string;
   /** Questions and answers, JSON [[question, answer], ...]. */

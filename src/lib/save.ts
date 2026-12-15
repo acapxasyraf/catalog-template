@@ -1,3 +1,4 @@
+import { placeText } from './location';
 import { uniqueSlug } from './products';
 import type { Variant } from './types';
 import { AVAILABILITY, slugify } from './util';
@@ -33,7 +34,17 @@ export type ProductInput = {
   option1_name: string;
   option2_name: string;
   variants: VariantInput[];
+  /** Where it is (template 1.11); left out = unchanged. */
+  location?: Location;
 };
+
+export type Location = { state: string; town: string; address: string; map_url: string };
+
+/** Saves a listing's place and its search words (place_text). */
+export const locationStatement = (db: D1Database, id: number, l: Location) =>
+  db
+    .prepare('UPDATE products SET state = ?, town = ?, address = ?, map_url = ?, place_text = ? WHERE id = ?')
+    .bind(l.state, l.town.slice(0, 60), l.address.slice(0, 200), l.map_url.slice(0, 500), placeText(l), id);
 
 const AVAIL_RANK = ['in_stock', 'low_stock', 'preorder', 'out_of_stock'];
 
@@ -92,6 +103,7 @@ export async function upsertProduct(db: D1Database, input: ProductInput, id: num
     id = r.meta.last_row_id as number;
   }
   await syncVariants(db, id, variants);
+  if (input.location) await locationStatement(db, id, input.location).run();
   return id;
 }
 

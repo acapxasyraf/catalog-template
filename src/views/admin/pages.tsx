@@ -1,3 +1,4 @@
+import { STATES, placeLabel, placeOf, stateName } from '../../lib/location';
 import type { EnquiryStats } from '../../lib/enquiries';
 import { LANGS, LANG_CODES, dateLocale, msg, tr, ui, type T } from '../../lib/i18n';
 import type { ActivityRow } from '../../lib/activity';
@@ -351,6 +352,7 @@ export function ProductsList({ s, url, filters, categories, result, notice, team
             <option value="unfeature">{t('Stop featuring')}</option>
             <option value="availability">{t('Set availability…')}</option>
             <option value="category">{t('Move to category…')}</option>
+            <option value="location">{t('Set location…')}</option>
             <option value="delete">{t('Delete')}</option>
           </select>
           <select name="availability" aria-label={t('Availability')} hidden data-bulk-for="availability">
@@ -360,6 +362,15 @@ export function ProductsList({ s, url, filters, categories, result, notice, team
             <option value="">{t('No category')}</option>
             {categories.map((c) => <option value={c.id}>{c.name}</option>)}
           </select>
+          <span hidden data-bulk-for="location" class="bulk-location">
+            {s.seo.country === 'MY' && (
+              <select name="state" aria-label={t('State')}>
+                <option value="">{t('Same as the store')}</option>
+                {STATES.map((st) => <option value={st.code}>{stateName(st.code, ui(s).lang)}</option>)}
+              </select>
+            )}
+            <input name="town" maxlength={60} placeholder={t('Town or area')} aria-label={t('Town or area')} />
+          </span>
           <button class="btn btn-outline" type="submit">{t('Apply')}</button>
         </div>
       </form>
@@ -412,7 +423,7 @@ export function watermarkData(s: Settings): string | undefined {
   return JSON.stringify({ position: wm.position, text: logo ? '' : wm.text.trim() || s.storeName, logo });
 }
 
-export function ProductForm({ s, p, images, variants, categories, enquiries, uploadsBlocked, error, notice }: { s: Settings; p: Partial<ProductRow> | null; images: ProductImage[]; variants: EditVariant[]; categories: Category[]; enquiries?: { total: number; byMethod: Record<string, number> }; uploadsBlocked?: boolean; error?: string; notice?: string }) {
+export function ProductForm({ s, p, images, variants, categories, enquiries, towns = [], uploadsBlocked, error, notice }: { s: Settings; p: Partial<ProductRow> | null; images: ProductImage[]; variants: EditVariant[]; categories: Category[]; enquiries?: { total: number; byMethod: Record<string, number> }; towns?: string[]; uploadsBlocked?: boolean; error?: string; notice?: string }) {
   const t = tr(s);
   const isNew = !p?.id;
   const w = words(s);
@@ -521,6 +532,8 @@ export function ProductForm({ s, p, images, variants, categories, enquiries, upl
               <small class="muted">{t('Anything else, one per line, written as “Label: value”.')}</small>
             </label>
           </section>
+
+          <LocationPanel s={s} p={p} towns={towns} />
 
           <section class="panel">
             <h2>{t('Questions buyers ask')}</h2>
@@ -1152,5 +1165,45 @@ export function AccountPage({ s, email, activity, hub, notice, error }: { s: Set
         <p class="muted small version-line">{t('Catalog template version {version}', { version: TEMPLATE_VERSION })}</p>
       </section>
     </AdminLayout>
+  );
+}
+
+/** Where the listing is (template 1.11). Empty: the store's own place (Search & AI). */
+function LocationPanel({ s, p, towns }: { s: Settings; p: Partial<ProductRow> | null; towns: string[] }) {
+  const t = tr(s);
+  const lang = ui(s).lang;
+  const storePlace = placeOf({ state: '', town: '', address: '', map_url: '' }, s);
+  const same = storePlace ? t('Same as the store ({place})', { place: placeLabel(storePlace, lang) }) : t('Same as the store');
+  return (
+    <section class="panel" data-location>
+      <h2>{t('Location')}</h2>
+      <p class="muted small">{t('Where buyers can see it. Leave it as it is if it is at your store.')}</p>
+      <div class="field-row">
+        {s.seo.country === 'MY' && (
+          <label class="field">
+            <span>{t('State')}</span>
+            <select name="state">
+              <option value="">{same}</option>
+              {STATES.map((st) => <option value={st.code} selected={p?.state === st.code}>{stateName(st.code, lang)}</option>)}
+            </select>
+          </label>
+        )}
+        <label class="field">
+          <span>{t('Town or area')}</span>
+          <input name="town" maxlength={60} list="towns" value={p?.town ?? ''} placeholder={storePlace?.town || 'Kota Bharu'} />
+          <datalist id="towns">{towns.map((x) => <option value={x} />)}</datalist>
+        </label>
+      </div>
+      <label class="field">
+        <span>{t('Street address (optional)')}</span>
+        <input name="address" maxlength={200} value={p?.address ?? ''} />
+        <small class="muted">{t('Shown on the {one} only if you fill it in.', words(s))}</small>
+      </label>
+      <label class="field">
+        <span>{t('Map link (optional)')}</span>
+        <input name="map_url" type="url" maxlength={500} value={p?.map_url ?? ''} placeholder="https://maps.app.goo.gl/…" />
+        <small class="muted">{t('For example a Google Maps link. Without one, Open in Maps searches for the town.')}</small>
+      </label>
+    </section>
   );
 }

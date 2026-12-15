@@ -2,6 +2,25 @@
 
 Template releases. Stores see their version on the admin Account page.
 
+## 1.11.0
+
+- Listing location: every listing can say where it is: state (Malaysia's states and federal
+  territories, English and Malay names), town, an optional street address and an optional map link.
+  A listing without one shows the store's own place (Search & AI city and state), so one-shop stores
+  do nothing.
+- Buyers see "📍 Town, State" with Open in Maps on the listing page. When the store's listings are in
+  more than one place, cards show the town and the list has State and Town filters with counts.
+  Search finds listings by town or state, in English or Malay ("pulau pinang").
+- Owners: a Location box on the listing form (towns already used are suggested; "Same as the store"
+  plus a town takes the store's state), Set location… in bulk, and CSV columns `state`, `town`,
+  `address`, `map_link`. Map links must start with https://.
+- Search engines and AI assistants: offers.availableAtOrFrom (a Place, or the store for listings at
+  the store), areaServed for services, a Location line in Markdown pages and towns in llms.txt.
+- Property's old free-text Location detail is converted once into state, town and street address,
+  and removed from the details. Old CSV files with a "Location"/"Lokasi"/"Alamat" detail line do the
+  same.
+- Database migration `0009` adds the location columns and puts places in the search index.
+
 ## 1.10.0
 
 - Self-serve hosting: the hub can create a store itself. `POST /api/hub/owner` sets up the owner

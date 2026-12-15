@@ -1,3 +1,4 @@
+import { placeLabel, placeOf } from './location';
 /**
  * What search engines and AI assistants read besides the pages themselves:
  * - robots.txt, following the store's AI setting (all, answers only, none);
@@ -89,7 +90,8 @@ function listingLine(s: Settings, p: ProductRow, base: string) {
   const u = priceUnit(kind, split.attrs, lang);
   const price = [u.before, formatPriceRange(p, s), u.after].filter(Boolean).join(' ');
   const sold = p.availability === 'out_of_stock' ? ` (${availabilityLabel(s, 'out_of_stock')})` : '';
-  return `- [${mdEscape(p.title)}](${base}/p/${p.slug}.md): ${[price + sold, ...f].join(' · ')}${p.summary ? `. ${oneLine(p.summary)}` : ''}`;
+  const where = p.town || p.state ? placeLabel(placeOf(p, s)!, lang) : '';
+  return `- [${mdEscape(p.title)}](${base}/p/${p.slug}.md): ${[price + sold, ...f, where].filter(Boolean).join(' · ')}${p.summary ? `. ${oneLine(p.summary)}` : ''}`;
 }
 
 export function llmsTxt(s: Settings, origin: string, categories: Category[], products: ProductRow[], total: number) {
@@ -142,6 +144,8 @@ export function productMarkdown(s: Settings, p: ProductRow, variants: Variant[],
     `- ${t('Price')}: ${[u.before, formatPriceRange(p, s), u.after].filter(Boolean).join(' ')}`,
     `- ${t('Availability')}: ${availabilityLabel(s, p.availability as Availability)}`,
   );
+  const pl = placeOf(p, s);
+  if (pl) out.push(`- ${t('Location')}: ${[placeLabel(pl, lang), pl.address].filter(Boolean).join(' · ')}`);
   if (p.category_name) out.push(`- ${t('Category')}: ${p.category_name}`);
   if (p.sku) out.push(`- ${t('{One} code:', w).replace(/:$/, '')}: ${p.sku}`);
   out.push(`- ${t('Page')}: ${url}`, '');

@@ -50,6 +50,7 @@ There is no separate frontend build. `wrangler deploy` ships everything.
 - Admin tour and guide: a step-by-step tour on the owner's first login (required once), and a searchable guide in English and Malay with a Help button on every page. See *Admin tour and guide* below
 - Forgotten password: “Forgot password?” sends a request to the hub; see *Hub* below
 - Sales team (switched on per store from the hub): salespeople with their own login that shows only what the owner allows, a personal link that sends buyers to their WhatsApp, and leads counted per salesperson. See *Sales team* below
+- Listing location: state, town, optional street address and map link per listing (or the store's own place), Open in Maps, State and Town filters when listings are in several places. See *Listing location* below
 - Reviews (switched on per store from the hub): one-time review links for buyers, every review read by the owner first, public replies, and the owner's choice of what the site shows. See *Reviews* below
 
 ## Run locally
@@ -361,6 +362,30 @@ never leave the admin. There is no review structured data for search engines (Go
 stars for reviews a business collects about itself).
 
 **Salespeople** see their own reviews that are on the site, and their average, on their Overview (while the site shows reviews).
+
+## Listing location
+
+Each listing can say where it is: a **state** (Malaysia's 13 states and 3 federal territories, with
+English and Malay names), a **town**, and optionally a **street address** and a **map link**
+(`https://` only). On the listing form these are in the **Location** box:
+
+- "Same as the store" (the default) uses the store's own place from **Search & AI** (city and state).
+  Typing a town with "Same as the store" saves the store's state with it.
+- Towns already used are suggested as you type.
+- The street address shows on the listing only when you fill it in.
+
+Buyers see "📍 Kota Bharu, Kelantan" and **Open in Maps** (your map link, or a Google Maps search) on
+the listing page. When the store's published listings are in more than one place, cards show the town
+and the list has **State** and **Town** filters (`?state=png&town=Georgetown`), and listings at the
+store count under the store's place. Search finds listings by town or state in either language.
+Structured data gives each offer an `availableAtOrFrom` place (services: `areaServed`).
+
+In bulk: **Set location…** on Products. In CSV: columns `state` (name or code, English or Malay),
+`town`, `address`, `map_link`. Stores outside Malaysia (Search & AI country) have no state field; town,
+address and map link work the same.
+
+Property listings from before 1.11 had a free-text Location detail; it is converted once into state,
+town and street address.
 
 ## CSV format
 

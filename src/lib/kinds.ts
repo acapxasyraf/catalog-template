@@ -214,7 +214,6 @@ export const KINDS: Kind[] = [
           o('factory', 'Factory or warehouse', 'Kilang atau gudang', /^(factory|warehouse|kilang|gudang)/i),
         ],
       },
-      { key: 'location', label: { en: 'Location', ms: 'Lokasi' }, hint: { en: 'Kota Bharu, Kelantan', ms: 'Kota Bharu, Kelantan' }, fact: true, facet: true, aliases: ['location', 'lokasi', 'area', 'kawasan', 'address', 'alamat'] },
       { key: 'builtUp', label: { en: 'Built-up area', ms: 'Keluasan binaan' }, type: 'number', unit: 'area', fact: true, aliases: ['built-up', 'built up', 'built-up area', 'floor area', 'keluasan', 'keluasan binaan', 'size'] },
       { key: 'land', label: { en: 'Land area', ms: 'Keluasan tanah' }, type: 'number', unit: 'area', aliases: ['land', 'land area', 'land size', 'keluasan tanah'] },
       { key: 'bedrooms', label: { en: 'Bedrooms', ms: 'Bilik tidur' }, type: 'number', fact: true, facet: true, aliases: ['bedrooms', 'bedroom', 'rooms', 'bilik tidur', 'bilik'] },

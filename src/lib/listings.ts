@@ -1,8 +1,9 @@
 import { conform, kindOf, parseAttrs } from './kinds';
 import { parseSpecs } from './util';
+import { parseOldLocation, placeText } from './location';
 import type { Settings } from './types';
 
-type Row = { id: number; kind: string; category_kind: string | null; attrs: string; specs: string; facets: string };
+type Row = { id: number; kind: string; category_kind: string | null; attrs: string; specs: string; facets: string; state: string; town: string; address: string };
 
 /**
  * Brings listings in line with their type (see `conform`): after a save, an import, a category's type
@@ -22,7 +23,7 @@ export async function refreshListings(db: D1Database, s: Settings, which: { ids?
   let changed = 0;
   for (let after = 0; ; ) {
     const { results } = await db
-      .prepare(`SELECT p.id, p.kind, c.kind AS category_kind, p.attrs, p.specs, p.facets FROM products p LEFT JOIN categories c ON c.id = p.category_id ${where ? `${where} AND` : 'WHERE'} p.id > ? ORDER BY p.id LIMIT 500`)
+      .prepare(`SELECT p.id, p.kind, c.kind AS category_kind, p.attrs, p.specs, p.facets, p.state, p.town, p.address FROM products p LEFT JOIN categories c ON c.id = p.category_id ${where ? `${where} AND` : 'WHERE'} p.id > ? ORDER BY p.id LIMIT 500`)
       .bind(...params, after)
       .all<Row>();
     if (!results.length) break;
@@ -30,7 +31,19 @@ export async function refreshListings(db: D1Database, s: Settings, which: { ids?
     const stmts: D1PreparedStatement[] = [];
     for (const r of results) {
       const kind = kindOf(r, s.defaultKind);
-      const c = conform(kind, parseAttrs(r.attrs), parseSpecs(r.specs), s.language);
+      const before = parseAttrs(r.attrs);
+      // Property's old free-text "location" detail (before 1.11) becomes the listing's place, once.
+      if (before.location !== undefined) {
+        if (!r.state && !r.town && before.location.trim()) {
+          const old = parseOldLocation(before.location);
+          stmts.push(
+            db.prepare('UPDATE products SET state = ?, town = ?, address = CASE WHEN address = \'\' THEN ? ELSE address END, place_text = ? WHERE id = ?')
+              .bind(old.state, old.town, old.address, placeText(old), r.id),
+          );
+        }
+        delete before.location;
+      }
+      const c = conform(kind, before, parseSpecs(r.specs), s.language);
       const attrs = JSON.stringify(c.attrs);
       const specs = JSON.stringify(c.specs);
       const facets = JSON.stringify(c.facets);
@@ -45,7 +58,7 @@ export async function refreshListings(db: D1Database, s: Settings, which: { ids?
 }
 
 /** Version of the listing data; listings written before it are brought in line once. */
-const LISTINGS_VERSION = '1.7.0';
+const LISTINGS_VERSION = '1.11.0';
 let checked = false;
 
 export async function ensureListingsCurrent(db: D1Database, s: Settings) {

@@ -198,6 +198,42 @@ sections.csv = async (browser) => {
   ok(r && r.state === '' && r.town === 'Ipoh', 'A town without a state stays a town only');
 };
 
+sections.upgrade = async () => {
+  log('# Property listings: the old Location detail, once');
+  const o = state.owner;
+  sql("INSERT INTO categories (name, slug, sort, kind) VALUES ('Rumah', 'rumah-test', 99, 'property')");
+  const cat = rows("SELECT id FROM categories WHERE slug = 'rumah-test'")[0].id;
+  const shapes = { 'Rumah A': 'Kota Bharu', 'Rumah B': 'Kota Bharu, Kelantan', 'Rumah C': 'No 5, Jalan Sultan, 15000 Kota Bharu, Kelantan', 'Rumah D': 'Penang', 'Rumah E': 'Seremban, N. Sembilan' };
+  let i = 0;
+  for (const [title, loc] of Object.entries(shapes)) {
+    sql(`INSERT INTO products (slug, title, category_id, attrs, specs, published) VALUES ('rumah-${++i}', '${title}', ${cat}, '${esc(JSON.stringify({ location: loc, bedrooms: '3' }))}', '[]', 1)`);
+  }
+  // One that already has a town of its own keeps it.
+  sql(`INSERT INTO products (slug, title, category_id, attrs, specs, published, state, town) VALUES ('rumah-6', 'Rumah F', ${cat}, '${esc(JSON.stringify({ location: 'Ipoh, Perak' }))}', '[]', 1, 'sgr', 'Shah Alam')`);
+  const ids = rows("SELECT id FROM products WHERE slug LIKE 'rumah-%'").map((r) => String(r.id));
+  // Moving them into their category refreshes them, as a version upgrade does for every listing.
+  for (const id of ids) await o.request.post(BASE + '/admin/products/bulk', { form: { action: 'category', category_id: String(cat), ids: id }, headers: { origin: BASE }, maxRedirects: 0 });
+  const got = (t) => rows(`SELECT state, town, address, attrs, specs, place_text FROM products WHERE title = '${t}'`)[0];
+  let r = got('Rumah A');
+  ok(r.state === '' && r.town === 'Kota Bharu' && r.address === '', '"Kota Bharu" → town');
+  r = got('Rumah B');
+  ok(r.state === 'kel' && r.town === 'Kota Bharu' && r.address === '' && r.place_text.includes('Kelantan'), '"Kota Bharu, Kelantan" → state and town, searchable');
+  r = got('Rumah C');
+  ok(r.state === 'kel' && r.town === 'Kota Bharu' && r.address === 'No 5, Jalan Sultan, 15000 Kota Bharu', 'A full address → state, town and street address');
+  r = got('Rumah D');
+  ok(r.state === 'png' && r.town === '', '"Penang" → state');
+  r = got('Rumah E');
+  ok(r.state === 'nsn' && r.town === 'Seremban', '"Seremban, N. Sembilan" → Negeri Sembilan');
+  ok(['Rumah A', 'Rumah B', 'Rumah C', 'Rumah D', 'Rumah E'].every((t) => { const x = got(t); return !('location' in JSON.parse(x.attrs)) && JSON.parse(x.attrs).bedrooms === '3' && !/Location|Lokasi/.test(x.specs); }), 'The old detail is gone from details and never becomes a specification; other details stay');
+  r = got('Rumah F');
+  ok(r.state === 'sgr' && r.town === 'Shah Alam' && !('location' in JSON.parse(r.attrs)), 'A listing with a place of its own keeps it');
+  const before = JSON.stringify(rows("SELECT state, town, address, attrs, specs FROM products WHERE slug LIKE 'rumah-%' ORDER BY id"));
+  for (const id of ids) await o.request.post(BASE + '/admin/products/bulk', { form: { action: 'category', category_id: String(cat), ids: id }, headers: { origin: BASE }, maxRedirects: 0 });
+  ok(JSON.stringify(rows("SELECT state, town, address, attrs, specs FROM products WHERE slug LIKE 'rumah-%' ORDER BY id")) === before, 'Running again changes nothing');
+  await o.goto(`${BASE}/admin/products/${ids[1]}`);
+  ok(!(await o.$('[name$="_location"]')), 'The property form has no Location detail any more');
+};
+
 (async () => {
   const browser = await chromium.launch();
   const only = process.argv.slice(2);

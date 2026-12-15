@@ -5,6 +5,7 @@ CREATE TABLE assistant_grants (
   id TEXT PRIMARY KEY,                 -- ours, carried in the token's props
   grant_id TEXT NOT NULL DEFAULT '',   -- the OAuth library's grant id (to delete its tokens)
   user_id INTEGER NOT NULL,
+  client_id TEXT NOT NULL DEFAULT '',  -- the app's registration: approving it again replaces its connection
   client_name TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
   last_used_at TEXT,                   -- written at most once an hour

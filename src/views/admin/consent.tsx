@@ -8,7 +8,7 @@ import { AdminShell } from './layout';
  * AI assistant (template 1.12): the approval page an AI app opens after the person signs in, and the
  * refusals shown instead when this person cannot connect one.
  */
-export function ConsentPage({ s, app, who, refusal }: { s: Settings; app: string; who: string; refusal?: string }) {
+export function ConsentPage({ s, app, who, refusal, returnHost, knownReturn }: { s: Settings; app: string; who: string; refusal?: string; returnHost?: string; knownReturn?: boolean }) {
   const t = tr(s);
   const heading = `Catalogger · ${s.storeName}`;
   return (
@@ -30,6 +30,14 @@ export function ConsentPage({ s, app, who, refusal }: { s: Settings; app: string
                 <li>{t('See recent views and enquiries')}</li>
                 <li>{t('Only what you can do in the admin yourself')}</li>
               </ul>
+              {returnHost && (
+                <p class="small">{t('After you allow it, you go back to {host}.', { host: returnHost })}</p>
+              )}
+              {returnHost && !knownReturn && (
+                <div class="alert alert-warn" role="alert" data-unknown-return>
+                  {t('{host} is not Claude or ChatGPT on the web. Only allow this if you started connecting yourself, from an app you trust (for example one on this computer).', { host: returnHost })}
+                </div>
+              )}
               <p class="muted small">{t('Signed in as {who}. You can disconnect it at any time on the AI assistant page of your admin.', { who })}</p>
               <form method="post" class="form consent-actions">
                 <button class="btn btn-brand btn-lg btn-block" type="submit" name="action" value="allow">{t('Allow')}</button>

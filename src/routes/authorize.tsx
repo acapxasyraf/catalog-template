@@ -62,13 +62,27 @@ async function prepare(c: C): Promise<Response | Ready> {
   return { req, client, user: { id: user.id, email: user.email, role: user.role === 'sales' ? 'sales' : 'owner' }, member };
 }
 
+/** Web addresses of the AI apps people usually connect; anything else gets a warning on the approval page. */
+const KNOWN_RETURN = ['claude.ai', 'claude.com', 'chatgpt.com', 'chat.openai.com'];
+
+/** Where the app sends the person back to (anyone can register an app and call it "Claude"). */
+function returnTo(uri: string) {
+  try {
+    const u = new URL(uri);
+    return { host: u.host, known: u.protocol === 'https:' && KNOWN_RETURN.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`)) };
+  } catch {
+    return { host: uri.slice(0, 80), known: false };
+  }
+}
+
 /** The app's own name, kept short; apps that give none are "AI app". */
 const appName = (client: ClientInfo) => (client.clientName ?? '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'AI app';
 
 authorize.get('/', async (c) => {
   const r = await prepare(c);
   if (r instanceof Response) return r;
-  return c.html(<ConsentPage s={c.get('settings')} app={appName(r.client)} who={r.user.email} />);
+  const back = returnTo(r.req.redirectUri);
+  return c.html(<ConsentPage s={c.get('settings')} app={appName(r.client)} who={r.user.email} returnHost={back.host} knownReturn={back.known} />);
 });
 
 authorize.post('/', async (c) => {
@@ -89,7 +103,9 @@ authorize.post('/', async (c) => {
   // The library's grant id is the middle part of the code it sends back ("user:grant:secret").
   const grantId = new URL(redirectTo).searchParams.get('code')?.split(':')[1] ?? '';
   await db.batch([
-    db.prepare('INSERT INTO assistant_grants (id, grant_id, user_id, client_name) VALUES (?, ?, ?, ?)').bind(id, grantId, r.user.id, app),
+    // The library ends this person's earlier grant for the same app; its row ends with it.
+    db.prepare("UPDATE assistant_grants SET revoked_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL").bind(r.user.id, r.req.clientId),
+    db.prepare('INSERT INTO assistant_grants (id, grant_id, user_id, client_id, client_name) VALUES (?, ?, ?, ?, ?)').bind(id, grantId, r.user.id, r.req.clientId, app),
     logActivity(db, r.member ? 'sales' : 'owner', 'assistant_connected', r.member ? `${app} · ${r.member.name}` : app),
   ]);
   return c.redirect(redirectTo, 302);

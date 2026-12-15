@@ -232,6 +232,29 @@ sections.oauth = async (browser) => {
   for (let i = 0; i < 7; i++) rest.push((await register('Day test', `198.51.100.${i}`)).status);
   ok(rest.slice(0, 6).every((s) => s === 201) && rest[6] === 429, `The 11th registration in a day gets 429 (got ${rest})`);
   clearCounters();
+
+  // The approval page says where the app is sent back to, and warns when that is not a known AI app.
+  const c2 = (await register('Claude')).json;
+  const cctx = await browser.newContext();
+  const cp = await cctx.newPage();
+  await cp.goto(authUrl(c2, newPkce()).url);
+  await login(cp, OWNER);
+  const shown = await cp.textContent('main');
+  ok(/127\.0\.0\.1:9999/.test(shown), 'The approval page shows the address the app is sent back to');
+  ok(await cp.isVisible('[data-unknown-return]'), 'and warns that it is not a known AI app');
+  // The same app approved twice (reconnecting, or a double tap): one connection is listed, not two.
+  const r1 = await consent(cctx, c2, newPkce(), OWNER);
+  const r2 = await consent(cctx, c2, newPkce(), OWNER);
+  ok(r1.callback && r2.callback, 'Approved twice');
+  ok(sql(`SELECT COUNT(*) AS n FROM assistant_grants WHERE client_id = ${q(c2.client_id)} AND revoked_at IS NULL`)[0].n === 1, 'Reconnecting the same app replaces its connection');
+  await cctx.close();
+  // A sign-in started at another address of the store (localhost here, workers.dev in real life) does
+  // not break the next one at the usual address.
+  const c4 = (await register('Other address')).json;
+  const other = await fetch(`http://localhost:${new URL(BASE).port}/authorize?response_type=code&client_id=${c4.client_id}&redirect_uri=${encodeURIComponent(CALLBACK)}&code_challenge=${newPkce().challenge}&code_challenge_method=S256&scope=listings`, { redirect: 'manual' }).catch((e) => ({ status: String(e) }));
+  ok(other.status === 302, `A sign-in started at another address (got ${other.status})`);
+  const after = await connect(browser, OWNER, 'After other address');
+  ok(after.access_token && (await initialize(after.access_token)).status === 200, 'Then a connection at the usual address still works');
 };
 
 /** Runs SQL on the local store database; answers the rows of the last statement. */

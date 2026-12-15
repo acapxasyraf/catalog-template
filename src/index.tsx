@@ -150,10 +150,18 @@ export default {
   fetch: async (req: Request, env: AppEnv['Bindings'], ctx: ExecutionContext) => {
     const url = new URL(req.url);
     if (isAssistantPath(url.pathname) && assistantOn(env, await getSettings(env.DB))) {
+      // One address per store for sign-ins and tokens: workers.dev goes to the store's own domain.
+      if (env.PUBLIC_HOST && url.hostname !== env.PUBLIC_HOST && url.hostname.endsWith('.workers.dev')) {
+        url.hostname = env.PUBLIC_HOST;
+        url.protocol = 'https:';
+        url.port = '';
+        return Response.redirect(url.toString(), 308);
+      }
       if (url.pathname === '/register' && req.method === 'POST' && !(await registrationAllowed(env.DB, req))) {
         return Response.json({ error: 'too_many_requests', error_description: 'Too many new connections today. Try again later.' }, { status: 429, headers: { 'retry-after': '3600' } });
       }
-      return oauthFor(url.origin).fetch(req, env, ctx);
+      // A copy: the library stores its helpers (made for this address) on the env it is given.
+      return oauthFor(url.origin).fetch(req, { ...env }, ctx);
     }
     return appFetch(req, env, ctx);
   },

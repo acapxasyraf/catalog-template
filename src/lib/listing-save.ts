@@ -40,7 +40,7 @@ export async function ensureCategory(db: D1Database, name: string, cache: Map<st
 }
 
 /** Applies a product's photo list from the sheet: keeps known photos, downloads new web addresses. */
-export async function syncImages(env: Env, t: T, blocked: boolean, origin: string, productId: number, title: string, refs: string[], budget: { left: number }, warnings: string[]) {
+export async function syncImages(env: Env, t: T, blocked: boolean, origin: string, productId: number, title: string, refs: string[], budget: { left: number }, warnings: string[], stopNote?: string) {
   const db = env.DB;
   const current = await productImages(db, productId);
   budget.left--;
@@ -53,10 +53,10 @@ export async function syncImages(env: Env, t: T, blocked: boolean, origin: strin
     if (existing) { next.push({ key: existing.key, source: existing.source_url ?? '', existing }); continue; }
     if (key) { next.push({ key, source: '' }); continue; }
     if (!/^https?:\/\//i.test(ref)) { warnings.push(t('“{title}”: “{ref}” is not a web address, skipped.', { title, ref })); continue; }
-    if (budget.left < 3) { warnings.push(t('“{title}”: stopped downloading photos to stay within limits. Run the same file again to fetch the rest.', { title })); break; }
+    if (budget.left < 4) { warnings.push(stopNote ?? t('“{title}”: stopped downloading photos to stay within limits. Run the same file again to fetch the rest.', { title })); break; }
     if (blocked) { warnings.push(t('“{title}”: photo skipped, because new photos are paused near the free storage limit.', { title })); break; }
     try {
-      budget.left -= 2;
+      budget.left -= 3; // the download, the R2 write and the usage count
       next.push({ key: await fetchImage(env, ref, 'products'), source: ref });
     } catch (e) {
       warnings.push(`“${title}”: ${e instanceof UserError ? e.say(t) : t('photo download failed.')}`);
@@ -114,9 +114,9 @@ export type OwnerFields = { lowestCents?: number | null; privateNote?: string };
  * is shown or featured and marks a new listing as theirs; the owner's sets the owner-only fields;
  * then the listing's filters and search words are refreshed.
  */
-export async function saveListingInput(env: Env, s: Settings, member: Member | null, id: number | null, input: ProductInput, owner: OwnerFields = {}) {
+export async function saveListingInput(env: Env, s: Settings, member: Member | null, id: number | null, input: ProductInput, owner: OwnerFields = {}, known?: ProductRow | null) {
   const db = env.DB;
-  const existing = id ? await getProductById(db, id) : null;
+  const existing = id ? (known !== undefined ? known : await getProductById(db, id)) : null;
   if (member) {
     input.featured = !!existing?.featured;
     input.published = !!existing?.published;
@@ -131,7 +131,8 @@ export async function saveListingInput(env: Env, s: Settings, member: Member | n
       .run();
   }
   await refreshListings(db, s, { ids: [savedId] });
-  await syncStorePlaceText(db, storePlaceText(s));
+  // Listings at the store's place carry its place in their search words.
+  if (!input.location || (!input.location.state && !input.location.town)) await syncStorePlaceText(db, storePlaceText(s));
   return savedId;
 }
 
@@ -177,12 +178,15 @@ const bad = (v: unknown): v is { error: string } => typeof v === 'object' && v !
  * (member) may not show, hide or feature, set owner-only fields, or make a new category; their new
  * listings start hidden. The caller checks who may change which listing.
  */
-export async function saveListing(env: Env, s: Settings, member: Member | null, id: number | null, patch: ListingPatch, origin: string): Promise<SaveResult> {
+/** For the AI assistant: the listing already read, and how many calls the request has left (photos stop in time). */
+export type SaveOptions = { existing?: ProductRow | null; callsLeft?: () => number };
+
+export async function saveListing(env: Env, s: Settings, member: Member | null, id: number | null, patch: ListingPatch, origin: string, o: SaveOptions = {}): Promise<SaveResult> {
   const db = env.DB;
   const t = tr(s);
   if (member && (patch.show !== undefined || patch.featured !== undefined)) return { error: 'Only the owner can show, hide or feature listings.' };
   if (member && (patch.lowestPrice !== undefined || patch.privateNote !== undefined)) return { error: 'Only the owner can set the lowest price and private note.' };
-  const p: ProductRow | null = id ? await getProductById(db, id) : null;
+  const p: ProductRow | null = id ? (o.existing !== undefined ? o.existing : await getProductById(db, id)) : null;
   if (id && !p) return { error: 'No listing found with that id.' };
   const title = patch.title !== undefined ? patch.title.trim().slice(0, 160) : p?.title ?? '';
   if (!title) return { error: 'A listing needs a title.' };
@@ -209,7 +213,7 @@ export async function saveListing(env: Env, s: Settings, member: Member | null, 
   }
   if (patch.type !== undefined && patch.type !== '' && !isKind(patch.type)) return { error: 'type must be one of:', list: KIND_IDS };
   const kindChoice = patch.type !== undefined ? patch.type : p?.kind ?? '';
-  const catKind = (await db.prepare('SELECT kind FROM categories WHERE id = ?').bind(categoryId).first<{ kind: string }>())?.kind ?? '';
+  const catKind = categories.find((c) => c.id === categoryId)?.kind ?? (categoryId ? (await db.prepare('SELECT kind FROM categories WHERE id = ?').bind(categoryId).first<{ kind: string }>())?.kind ?? '' : '');
   const kind = kindOf({ kind: kindChoice, category_kind: catKind }, s.defaultKind);
 
   // Details: the type's fields by key or label; other names become specifications.
@@ -273,12 +277,14 @@ export async function saveListing(env: Env, s: Settings, member: Member | null, 
     variants,
     location,
   };
-  const savedId = await saveListingInput(env, s, member, id, input, member ? {} : { lowestCents: lowest, privateNote: patch.privateNote?.trim() });
+  const savedId = await saveListingInput(env, s, member, id, input, member ? {} : { lowestCents: lowest, privateNote: patch.privateNote?.trim() }, p);
 
   const warnings: string[] = [];
   if (patch.photos) {
     const blocked = !!uploadsBlocked(await readUsage(db), s.usageGuard);
-    await syncImages(env, t, blocked, origin, savedId, title, patch.photos.map((u) => String(u).trim()).filter(Boolean), { left: 40 }, warnings);
+    const left = o.callsLeft ? o.callsLeft() : 40;
+    await syncImages(env, t, blocked, origin, savedId, title, patch.photos.map((u) => String(u).trim()).filter(Boolean), { left }, warnings,
+      'Some photos were not downloaded, to stay within this request\'s limits. Call update_listing with the same photos to add the rest (photos already saved are kept).');
   }
   return { id: savedId, warnings };
 }

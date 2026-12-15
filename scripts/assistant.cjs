@@ -128,7 +128,7 @@ async function rpc(access, method, params = {}) {
   const text = await r.text();
   let json = null;
   try { json = JSON.parse(text); } catch { const m = text.match(/^data: (.*)$/m); if (m) json = JSON.parse(m[1]); }
-  return { status: r.status, json, text };
+  return { status: r.status, json, text, calls: Number(r.headers.get('x-assistant-calls') ?? NaN) };
 }
 const initialize = (access) => rpc(access, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'assistant.cjs', version: '1' } });
 /** A tool call: answers the parsed JSON result (or the error text) and whether it is an error. */
@@ -530,6 +530,49 @@ sections.admin = async (browser) => {
   ok(!(await p.isVisible('#assistant')), 'and the guide article');
   await ctx.close();
   await setFeatures({ assistant: { on: true }, team: { on: true } });
+};
+
+/** Free plan: a request may make 50 database/storage calls (plus a few for the OAuth library's KV and the
+ * photos it downloads). Each tool is measured by the store itself (x-assistant-calls, local runs only). */
+const CALL_CAP = 40;
+sections.budget = async (browser) => {
+  log('# Free-plan call budget per request');
+  if (!state.owner) { await setFeatures({ assistant: { on: true }, team: { on: true } }); await ensureOwner(browser); state.owner = { access: (await connect(browser, OWNER)).access_token }; }
+  const A = state.owner.access;
+  const ids = sql('SELECT id FROM products ORDER BY id LIMIT 50').map((r) => r.id);
+  // No stream to wait on: GET (and DELETE) /mcp answer 405 at once and count nothing.
+  const before = sql("SELECT COALESCE(SUM(n), 0) AS n FROM assistant_counts WHERE key LIKE 'calls%'")[0].n;
+  const g = await fetch(BASE + '/mcp', { headers: { authorization: `Bearer ${A}`, accept: 'text/event-stream' }, signal: AbortSignal.timeout(5000) }).catch((e) => ({ status: 'timeout' }));
+  ok(g.status === 405, `GET /mcp answers 405 straight away (got ${g.status})`);
+  ok(sql("SELECT COALESCE(SUM(n), 0) AS n FROM assistant_counts WHERE key LIKE 'calls%'")[0].n === before, 'and is not counted as a call');
+  const measure = async (name, args) => {
+    const r = await tool(A, name, args);
+    ok(!r.isError && Number.isFinite(r.raw.calls) && r.raw.calls <= CALL_CAP, `${name}: ${r.raw.calls} calls (at most ${CALL_CAP})${r.isError ? ' ' + JSON.stringify(r.data).slice(0, 200) : ''}`);
+    return r;
+  };
+  await measure('store_summary', {});
+  await measure('find_listings', { q: 'vase', category: 'Ceramics' });
+  await measure('get_listing', { id: ids[0] });
+  await measure('recent_activity', { days: 30 });
+  const sa = await measure('set_availability', { ids, availability: 'low_stock' });
+  ok(sa.data.changed.length === 50 && sql(`SELECT COUNT(*) AS n FROM products WHERE id IN (${ids}) AND availability = 'low_stock'`)[0].n === 50, 'all 50 listings changed');
+  ok(sql(`SELECT COUNT(*) AS n FROM product_variants WHERE product_id IN (${ids}) AND availability <> 'low_stock'`)[0].n === 0, 'and all their options');
+  ok(sql("SELECT COUNT(*) AS n FROM activity WHERE action = 'assistant_set_availability'")[0].n >= 50, 'each change is in the activity log');
+  const sh = await measure('show_or_hide', { ids, show: false });
+  ok(sh.data.changed.length === 50 && sql(`SELECT COUNT(*) AS n FROM products WHERE id IN (${ids}) AND published = 1`)[0].n === 0, 'all 50 hidden');
+  await measure('show_or_hide', { ids, show: true });
+  await measure('update_listing', { id: ids[1], price: 'RM 99', summary: 'Changed', details: { Material: 'Stoneware' }, location: { state: 'Johor', town: 'Muar' } });
+  // Photos: a new category and 12 photo links. What fits is saved; the rest is named in a warning.
+  const photos = Array.from({ length: 12 }, (_, i) => `${BASE}/icons/icon-192.png?n=${i}`);
+  const add = await tool(A, 'add_listing', { title: 'Budget test', price: 10, category: 'Budget category', photos });
+  const saved = add.data && add.data.photos ? add.data.photos.length : 0;
+  ok(!add.isError && saved >= 1 && add.raw.calls + saved <= 46, `add_listing with 12 photo links: ${add.raw.calls} calls + ${saved} downloads`);
+  ok(saved === 12 || (add.data.warnings || []).some((w) => /update_listing/.test(w)), 'photos that did not fit are named, with how to add them');
+  if (saved < 12) {
+    const more = await tool(A, 'update_listing', { id: add.data.id, photos });
+    ok(!more.isError && more.data.photos.length > saved && more.raw.calls + (more.data.photos.length - saved) <= 46, `the same photos again adds the rest (${more.data.photos.length} of 12)`);
+  }
+  clearCounters();
 };
 
 (async () => {

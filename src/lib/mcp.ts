@@ -3,6 +3,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/cfworker';
 import { z } from 'zod';
 import { bump, day, minute } from './assistant';
+import { CALL_LIMIT, CALL_RESERVE, countCalls, type Counted } from './budget';
 import { logActivity } from './activity';
 import { announceSlugs, deleteListing, saveListing, type ListingPatch } from './listing-save';
 import { placeOf, placeText, stateCode, stateName } from './location';
@@ -29,37 +30,47 @@ export type Person = { userId: number; role: 'owner' | 'sales'; member: Member |
 
 export const CALLS_PER_MINUTE = 60;
 export const CHANGES_PER_DAY = 500;
+/** Calls after a single-listing save: read it back, the activity row, and the full listing (3). */
+const AFTER_SAVE = 6;
 
 /**
  * The person behind a connection, if the connection may still be used: listed and not ended in the
  * store, the account still there, and for a salesperson: the Sales team on, their account active,
  * and the owner's permission to connect an AI app.
  */
-export async function person(env: Env, s: Settings, props: Partial<GrantProps> | undefined): Promise<Person | null> {
+export async function person(env: Env, s: Settings, props: Partial<GrantProps> | undefined): Promise<(Person & { lastUsedAt: string | null }) | null> {
   if (!props?.gid || !props.userId) return null;
   const db = env.DB;
-  const [grant, user] = await Promise.all([
-    db.prepare('SELECT id, user_id, client_name, last_used_at, revoked_at FROM assistant_grants WHERE id = ?').bind(props.gid)
-      .first<{ id: string; user_id: number; client_name: string; last_used_at: string | null; revoked_at: string | null }>(),
-    db.prepare('SELECT id, role FROM admin_users WHERE id = ?').bind(props.userId).first<{ id: number; role: string }>(),
-  ]);
-  if (!grant || grant.revoked_at || grant.user_id !== props.userId || !user) return null;
+  // One query: the connection and its account (Workers Free counts every call).
+  const row = await db
+    .prepare('SELECT g.id, g.user_id, g.client_name, g.last_used_at, g.revoked_at, u.role FROM assistant_grants g JOIN admin_users u ON u.id = g.user_id WHERE g.id = ?')
+    .bind(props.gid)
+    .first<{ id: string; user_id: number; client_name: string; last_used_at: string | null; revoked_at: string | null; role: string }>();
+  if (!row || row.revoked_at || row.user_id !== props.userId) return null;
   let member: Member | null = null;
-  if (user.role === 'sales') {
-    member = await memberByUser(db, user.id);
-    if (!teamOn(env, s) || !member || !member.active || !member.perms.assistant) return null;
+  if (row.role === 'sales') {
+    if (!teamOn(env, s)) return null;
+    member = await memberByUser(db, row.user_id);
+    if (!member || !member.active || !member.perms.assistant) return null;
   }
-  return { userId: user.id, role: user.role === 'sales' ? 'sales' : 'owner', member, grantId: grant.id, client: grant.client_name };
+  return { userId: row.user_id, role: row.role === 'sales' ? 'sales' : 'owner', member, grantId: row.id, client: row.client_name, lastUsedAt: row.last_used_at };
 }
 
 /** "Last used", written at most once an hour per connection. */
-async function touch(db: D1Database, grantId: string) {
-  await db.prepare("UPDATE assistant_grants SET last_used_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND (last_used_at IS NULL OR last_used_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour'))").bind(grantId).run();
+const stale = (at: string | null) => !at || Date.parse(at) < Date.now() - 3600_000;
+
+/** The minute's calls for this connection (limit) and the day's calls for the hub, in one batch. Answers false when over the limit. */
+async function countCall(db: D1Database, grantId: string, lastUsedAt: string | null): Promise<boolean> {
+  const upsert = 'INSERT INTO assistant_counts (key, window, n) VALUES (?, ?, 1) ON CONFLICT(key, window) DO UPDATE SET n = n + 1 RETURNING n';
+  const stmts = [db.prepare(upsert).bind(`calls:${grantId}`, minute()), db.prepare(upsert).bind('calls-day', day())];
+  if (stale(lastUsedAt)) stmts.push(db.prepare("UPDATE assistant_grants SET last_used_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?").bind(grantId));
+  const [mine] = await db.batch(stmts);
+  return ((mine.results[0] as { n: number } | undefined)?.n ?? 1) <= CALLS_PER_MINUTE;
 }
 
 /* ---------------- Shapes the tools answer with ---------------- */
 
-type Ctx = { env: Env; s: Settings; who: Person; origin: string; later: (p: Promise<unknown>) => void };
+type Ctx = { env: Env; s: Settings; who: Person; origin: string; later: (p: Promise<unknown>) => void; used: () => number };
 
 const money = (cents: number | null | undefined) => (cents == null ? null : cents / 100);
 const isOwner = (x: Ctx) => x.who.role === 'owner';
@@ -106,7 +117,7 @@ const Availability = z.enum(AVAILABILITY_KEYS as [string, ...string[]]);
 
 /* ---------------- The server ---------------- */
 
-export function buildServer(env: Env, s: Settings, who: Person, origin: string, later: (p: Promise<unknown>) => void = () => {}): McpServer {
+export function buildServer(env: Env, s: Settings, who: Person, origin: string, later: (p: Promise<unknown>) => void = () => {}, used: () => number = () => 0): McpServer {
   const server = new McpServer(
     { name: `Catalogger: ${s.storeName}`, version: TEMPLATE_VERSION },
     {
@@ -115,7 +126,7 @@ export function buildServer(env: Env, s: Settings, who: Person, origin: string, 
       instructions: `Tools for the store "${s.storeName}" (${origin}). Prices are in ${s.currency}. Listings can be hidden from the site (shown: false). Ask before deleting anything.`,
     },
   );
-  const x: Ctx = { env, s, who, origin, later };
+  const x: Ctx = { env, s, who, origin, later, used };
   const db = env.DB;
 
   server.registerTool('store_summary', {
@@ -289,6 +300,8 @@ function registerChangeTools(server: McpServer, x: Ctx) {
   const budget = async (n: number) =>
     (await bump(db, `changes:${x.who.grantId}`, day(), CHANGES_PER_DAY, n)) ? null : failure(`This connection reached its limit of ${CHANGES_PER_DAY} changes today. Try again tomorrow, or use the admin.`);
   const saveError = (r: { error: string; list?: string[] }) => failure(r.error, r.list);
+  /** Calls left for photo downloads: the limit, less what this request used and what follows the save. */
+  const callsLeft = () => CALL_LIMIT - CALL_RESERVE - x.used() - AFTER_SAVE;
   /** A listing this person may change, or why not. */
   const editable = async (id: number) => {
     const p = await getProductById(db, id);
@@ -303,7 +316,7 @@ function registerChangeTools(server: McpServer, x: Ctx) {
     if (!canEdit) return notAllowed;
     const over = await budget(1);
     if (over) return over;
-    const r = await saveListing(x.env, x.s, x.who.member, null, { ...a, show: a.show ?? (x.who.member ? undefined : false) } as ListingPatch, x.origin);
+    const r = await saveListing(x.env, x.s, x.who.member, null, { ...a, show: a.show ?? (x.who.member ? undefined : false) } as ListingPatch, x.origin, { callsLeft });
     if ('error' in r) return saveError(r);
     const p = (await getProductById(db, r.id))!;
     await log('add_listing', p.title);
@@ -328,7 +341,7 @@ function registerChangeTools(server: McpServer, x: Ctx) {
     if (!p) return failure('No listing found with that id.');
     const over = await budget(1);
     if (over) return over;
-    const r = await saveListing(x.env, x.s, x.who.member, id, patch as ListingPatch, x.origin);
+    const r = await saveListing(x.env, x.s, x.who.member, id, patch as ListingPatch, x.origin, { existing: p, callsLeft });
     if ('error' in r) return saveError(r);
     const after = (await getProductById(db, id))!;
     await log('update_listing', after.title);
@@ -336,26 +349,47 @@ function registerChangeTools(server: McpServer, x: Ctx) {
     return result({ ...(await listingOut(x, after)), warnings: r.warnings.length ? r.warnings : undefined });
   });
 
+  /**
+   * Several listings at once, as the admin's bulk edit does: one read, one batch of updates (options
+   * too) and activity rows, whatever the number of listings (Workers Free: 50 calls a request).
+   */
+  const bulk = async (ids: number[], set: { availability: string } | { show: boolean }) => {
+    const uniq = [...new Set(ids)];
+    const marks = uniq.map(() => '?').join(',');
+    const { results } = await db.prepare(`SELECT id, title, slug, published, added_by FROM products WHERE id IN (${marks})`).bind(...uniq)
+      .all<{ id: number; title: string; slug: string; published: number; added_by: number | null }>();
+    const rows = results.filter((p) => canSee(x, p));
+    const notFound = uniq.filter((id) => !rows.some((r) => r.id === id));
+    if (!rows.length) return { rows, notFound, error: failure('No listing found with those ids.') };
+    const over = await budget(rows.length);
+    if (over) return { rows, notFound, error: over };
+    const these = rows.map((r) => r.id);
+    const m = these.map(() => '?').join(',');
+    const stmts: D1PreparedStatement[] = [];
+    if ('availability' in set) {
+      stmts.push(db.prepare(`UPDATE products SET availability = ?, updated_at = datetime('now') WHERE id IN (${m})`).bind(set.availability, ...these));
+      stmts.push(db.prepare(`UPDATE product_variants SET availability = ? WHERE product_id IN (${m})`).bind(set.availability, ...these));
+    } else {
+      stmts.push(db.prepare(`UPDATE products SET published = ?, updated_at = datetime('now') WHERE id IN (${m})`).bind(set.show ? 1 : 0, ...these));
+    }
+    const what = 'availability' in set ? set.availability : set.show ? 'shown' : 'hidden';
+    const tool = 'availability' in set ? 'set_availability' : 'show_or_hide';
+    for (const r of rows) stmts.push(logActivity(db, x.who.member ? 'sales' : 'owner', `assistant_${tool}`, `${r.title} → ${what} · ${who} · ${x.who.client}`));
+    await db.batch(stmts);
+    // Search engines hear about listings on the site (and ones just hidden).
+    announce(rows.filter((r) => r.published || 'show' in set).map((r) => r.slug));
+    return { rows, notFound, error: null };
+  };
+
   server.registerTool('set_availability', {
     title: 'Set availability',
     description: 'Mark one or more listings (and all their options) in stock, low stock, sold out (out_of_stock) or available to order (preorder).',
     inputSchema: { ids: z.array(z.number().int().positive()).min(1).max(50), availability: Availability },
   }, async ({ ids, availability }) => {
     if (!canEdit) return notAllowed;
-    const over = await budget(ids.length);
-    if (over) return over;
-    const changed: { id: number; title: string }[] = [];
-    const notFound: number[] = [];
-    for (const id of ids) {
-      const p = await editable(id);
-      if (!p) { notFound.push(id); continue; }
-      const r = await saveListing(x.env, x.s, x.who.member, id, { availability }, x.origin);
-      if ('error' in r) return saveError(r);
-      changed.push({ id, title: p.title });
-      await log('set_availability', `${p.title} → ${availability}`);
-    }
-    announce(changed.map((c) => c.id).length ? (await Promise.all(changed.map((c) => getProductById(db, c.id)))).filter((p) => p?.published).map((p) => p!.slug) : []);
-    return result({ availability, changed, notFound: notFound.length ? notFound : undefined });
+    const r = await bulk(ids, { availability });
+    if (r.error) return r.error;
+    return result({ availability, changed: r.rows.map((p) => ({ id: p.id, title: p.title })), notFound: r.notFound.length ? r.notFound : undefined });
   });
 
   server.registerTool('show_or_hide', {
@@ -364,22 +398,9 @@ function registerChangeTools(server: McpServer, x: Ctx) {
     inputSchema: { ids: z.array(z.number().int().positive()).min(1).max(50), show: z.boolean() },
   }, async ({ ids, show }) => {
     if (!isOwner(x)) return ownerOnly;
-    const over = await budget(ids.length);
-    if (over) return over;
-    const changed: { id: number; title: string }[] = [];
-    const notFound: number[] = [];
-    const slugs: string[] = [];
-    for (const id of ids) {
-      const p = await getProductById(db, id);
-      if (!p) { notFound.push(id); continue; }
-      const r = await saveListing(x.env, x.s, null, id, { show }, x.origin);
-      if ('error' in r) return saveError(r);
-      changed.push({ id, title: p.title });
-      slugs.push(p.slug);
-      await log('show_or_hide', `${p.title} → ${show ? 'shown' : 'hidden'}`);
-    }
-    announce(slugs);
-    return result({ shown: show, changed, notFound: notFound.length ? notFound : undefined });
+    const r = await bulk(ids, { show });
+    if (r.error) return r.error;
+    return result({ shown: show, changed: r.rows.map((p) => ({ id: p.id, title: p.title })), notFound: r.notFound.length ? r.notFound : undefined });
   });
 
   server.registerTool('delete_listing', {
@@ -443,17 +464,30 @@ const refuse = (status: number, error: string, description: string) =>
   });
 
 export const mcpHandler = {
-  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const s = await getSettings(env.DB);
-    const who = await person(env, s, (ctx as unknown as { props?: Partial<GrantProps> }).props);
-    if (!who) return refuse(401, 'invalid_token', 'This connection has ended or is no longer allowed. Connect the store again.');
-    if (!(await bump(env.DB, `calls:${who.grantId}`, minute(), CALLS_PER_MINUTE))) return refuse(429, 'too_many_requests', 'Too many requests this minute. Wait a moment.');
-    ctx.waitUntil(bump(env.DB, 'calls-day', day(), Number.MAX_SAFE_INTEGER).catch(() => {})); // the hub's "calls this week"
-    ctx.waitUntil(touch(env.DB, who.grantId).catch((e) => console.error('assistant last used', e)));
-    const origin = env.PUBLIC_HOST ? `https://${env.PUBLIC_HOST}` : new URL(req.url).origin;
-    const server = buildServer(env, s, who, origin, (p) => ctx.waitUntil(p.catch((e) => console.error('assistant background', e))));
-    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    await server.connect(transport);
-    return transport.handleRequest(req);
+  async fetch(req: Request, rawEnv: Env, ctx: ExecutionContext): Promise<Response> {
+    const counted = countCalls(rawEnv);
+    const res = await handle(req, counted, ctx);
+    // Local runs (tests) see how many database/storage calls the request made.
+    if (/^(127\.0\.0\.1|localhost)$/.test(new URL(req.url).hostname)) {
+      const out = new Response(res.body, res);
+      out.headers.set('x-assistant-calls', String(counted.used()));
+      return out;
+    }
+    return res;
   },
 };
+
+async function handle(req: Request, counted: Counted, ctx: ExecutionContext): Promise<Response> {
+  // Stateless: every message is a POST answered at once. No stream to open (GET), no session to end (DELETE).
+  if (req.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
+  const env = counted.env;
+  const s = await getSettings(env.DB);
+  const who = await person(env, s, (ctx as unknown as { props?: Partial<GrantProps> }).props);
+  if (!who) return refuse(401, 'invalid_token', 'This connection has ended or is no longer allowed. Connect the store again.');
+  if (!(await countCall(env.DB, who.grantId, who.lastUsedAt))) return refuse(429, 'too_many_requests', 'Too many requests this minute. Wait a moment.');
+  const origin = env.PUBLIC_HOST ? `https://${env.PUBLIC_HOST}` : new URL(req.url).origin;
+  const server = buildServer(env, s, who, origin, (p) => ctx.waitUntil(p.catch((e) => console.error('assistant background', e))), counted.used);
+  const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  await server.connect(transport);
+  return transport.handleRequest(req);
+}

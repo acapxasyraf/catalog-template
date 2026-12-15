@@ -29,6 +29,8 @@ export type ListOptions = {
   minCents?: number | null;
   maxCents?: number | null;
   inStock?: boolean;
+  /** One availability (AI assistant, template 1.12): in_stock | low_stock | out_of_stock | preorder. */
+  availability?: string;
   /** Detail filters, by field key: standard values as in products.facets ({ transmission: 'auto' }). */
   facets?: Record<string, string>;
   /** A salesperson's view (template 1.8): without "hidden", only listings on the site and the ones they added. */
@@ -91,6 +93,10 @@ function filters(o: ListOptions, ignoreCategory = false, ignoreFacet: string | t
     params.push(o.maxCents);
   }
   if (o.inStock) where.push("p.availability != 'out_of_stock'");
+  if (o.availability) {
+    where.push('p.availability = ?');
+    params.push(o.availability);
+  }
   if (o.place && ignorePlace !== 'all') {
     if (o.place.state) {
       where.push(`${SHOWN_STATE} = ?`);

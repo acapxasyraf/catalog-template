@@ -201,7 +201,7 @@ export const fill = (text: string, w: Record<string, string>) => text.replace(/\
 
 export type Block = { p: L } | { steps: L[] } | { tip: L };
 /** for: who sees the article (default the owner); team: only when the sales team is on. */
-export type Article = { id: string; title: L; summary: L; body: Block[]; for?: 'owner' | 'sales'; team?: boolean; reviews?: boolean };
+export type Article = { id: string; title: L; summary: L; body: Block[]; for?: 'owner' | 'sales'; team?: boolean; reviews?: boolean; assistant?: boolean };
 
 export const ARTICLES: Article[] = [
   {
@@ -386,6 +386,21 @@ export const ARTICLES: Article[] = [
     ],
   },
   {
+    id: 'assistant', assistant: true,
+    title: { en: 'AI assistant', ms: 'Pembantu AI' },
+    summary: { en: 'Run your {many} by talking to Claude or ChatGPT.', ms: 'Urus {many} anda dengan berbual dengan Claude atau ChatGPT.' },
+    body: [
+      { p: { en: 'Connect an AI app you already use to your store once. Then ask it in your own words: find {many}, add one, change a price, mark it sold, show or hide it, or tell you what buyers looked at and asked about this week.', ms: 'Sambungkan aplikasi AI yang anda sudah guna ke kedai anda sekali sahaja. Kemudian minta dengan ayat anda sendiri: cari {many}, tambah satu, ubah harga, tandakan terjual, papar atau sembunyikan, atau beritahu apa yang pembeli lihat dan tanya minggu ini.' } },
+      { steps: [
+        { en: 'Open AI assistant in the menu and copy the connection address.', ms: 'Buka Pembantu AI dalam menu dan salin alamat sambungan.' },
+        { en: 'In Claude: Settings → Connectors → Add custom connector. In ChatGPT: Settings → Connectors (or Apps, with developer mode). Paste the address.', ms: 'Dalam Claude: Tetapan → Penyambung → Tambah penyambung tersuai. Dalam ChatGPT: Tetapan → Penyambung (atau Aplikasi, dengan mod pembangun). Tampal alamat itu.' },
+        { en: 'The app opens your store: log in with your own login and press Allow.', ms: 'Aplikasi membuka kedai anda: log masuk dengan akaun anda sendiri dan tekan Benarkan.' },
+      ] },
+      { p: { en: 'New {many} from the assistant start hidden until you show them. It asks you before deleting anything. Every change it makes is in Account → Activity, marked with the app’s name.', ms: '{Many} baharu daripada pembantu bermula tersembunyi sehingga anda memaparkannya. Ia bertanya dahulu sebelum memadam apa-apa. Setiap perubahan yang dibuatnya ada dalam Akaun → Aktiviti, bertanda nama aplikasi itu.' } },
+      { tip: { en: 'Lost a phone or stopped using an app? Press Disconnect next to it on the AI assistant page: it stops working at once. Salespeople can connect only if you switch on “May connect an AI assistant” for them on the Sales team page.', ms: 'Telefon hilang atau tidak lagi guna sesuatu aplikasi? Tekan Putuskan di sebelahnya di halaman Pembantu AI: ia berhenti berfungsi serta-merta. Jurujual hanya boleh menyambung jika anda menghidupkan “Boleh menyambung pembantu AI” untuk mereka di halaman Pasukan jualan.' } },
+    ],
+  },
+  {
     id: 'sales-link', for: 'sales',
     title: { en: 'Your link and sharing', ms: 'Pautan anda dan perkongsian' },
     summary: { en: 'How buyers reach you, and sharing {many} on WhatsApp.', ms: 'Cara pembeli menghubungi anda, dan berkongsi {many} di WhatsApp.' },
@@ -440,12 +455,14 @@ export const ARTICLES: Article[] = [
 /** The article the Help link on each admin page opens. */
 export const HELP_FOR: Record<string, string> = {
   dashboard: 'visits', products: 'listings', enquiries: 'enquiries', categories: 'categories', settings: 'settings',
-  appearance: 'appearance', texts: 'texts', usage: 'usage', account: 'account', guide: 'start', seo: 'seo', team: 'team', reviews: 'reviews',
+  appearance: 'appearance', texts: 'texts', usage: 'usage', account: 'account', guide: 'start', seo: 'seo', team: 'team', reviews: 'reviews', assistant: 'assistant',
 };
 
 /** The Help link for a salesperson. */
-export const SALES_HELP: Record<string, string> = { dashboard: 'sales-link', stock: 'sales-link', products: 'sales-link', enquiries: 'sales-leads', account: 'sales-leads', guide: 'sales-link' };
+export const SALES_HELP: Record<string, string> = { assistant: 'assistant', dashboard: 'sales-link', stock: 'sales-link', products: 'sales-link', enquiries: 'sales-leads', account: 'sales-leads', guide: 'sales-link' };
 
 /** The articles this admin shows: a salesperson's own, or the owner's (Sales team only while it is on). */
-export const articlesFor = (s: { admin?: { sales?: unknown; team: boolean; reviews: boolean } }) =>
-  s.admin?.sales ? ARTICLES.filter((a) => a.for === 'sales') : ARTICLES.filter((a) => a.for !== 'sales' && (!a.team || s.admin?.team) && (!a.reviews || s.admin?.reviews));
+export const articlesFor = (s: { admin?: { sales?: { perms: { assistant: boolean } }; team: boolean; reviews: boolean; assistant: boolean } }) =>
+  s.admin?.sales
+    ? ARTICLES.filter((a) => a.for === 'sales' || (a.assistant && s.admin?.assistant && s.admin.sales?.perms.assistant))
+    : ARTICLES.filter((a) => a.for !== 'sales' && (!a.team || s.admin?.team) && (!a.reviews || s.admin?.reviews) && (!a.assistant || s.admin?.assistant));

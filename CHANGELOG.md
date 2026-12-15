@@ -2,6 +2,21 @@
 
 Template releases. Stores see their version on the admin Account page.
 
+## 1.12.0
+
+- AI assistant: owners (and salespeople they allow) connect Claude, ChatGPT or another AI app to the
+  store at `/mcp` and manage listings by asking it: find, read, add (photos from links), change,
+  set availability, show or hide, delete, and recent views and enquiries. Sign-in is the store's own
+  login with an approval page; the app can do only what that person can do in the admin.
+- Switched on per store from the hub (feature `assistant`); closed (404, nothing written) while off.
+  Switching it, Sales team, or a salesperson's permission off ends their connections at once.
+- Admin: an **AI assistant** page (connection address, steps, connected apps, Disconnect), a
+  **May connect an AI assistant** switch per salesperson, and a guide article, in English and Malay.
+- The admin form, CSV import and the assistant share one listing save (`src/lib/listing-save.ts`).
+- Needs a KV namespace bound as `OAUTH_KV`: `npm run deploy` creates `<worker>-oauth`; the hub makes
+  one for the stores it hosts. Database migration `0010` adds `assistant_grants` and
+  `assistant_counts`.
+
 ## 1.11.0
 
 - Listing location: every listing can say where it is: state (Malaysia's states and federal

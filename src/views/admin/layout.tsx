@@ -1,14 +1,14 @@
 import { raw } from 'hono/html';
 import type { Child } from 'hono/jsx';
 import type { Settings } from '../../lib/types';
-import { IconBox, IconExternal, IconGlobe, IconGrid, IconLogout, IconMail, IconPalette, IconSettings, IconTag, IconStar, IconText, IconUser, IconUsers } from '../icons';
+import { IconBox, IconSpark, IconExternal, IconGlobe, IconGrid, IconLogout, IconMail, IconPalette, IconSettings, IconTag, IconStar, IconText, IconUser, IconUsers } from '../icons';
 import { ASSET_VERSION, Monogram, themeStyle } from '../site/layout';
 import { words } from '../../lib/wording';
 import { clientTextsJson, tr, ui, type T } from '../../lib/i18n';
 import { BLOCK_AT, level, worst, type Meter } from '../../lib/usage';
 import { HELP_FOR, SALES_HELP, fill, tourSteps } from '../../lib/guide';
 
-export type Section = 'dashboard' | 'products' | 'enquiries' | 'categories' | 'settings' | 'appearance' | 'texts' | 'usage' | 'account' | 'guide' | 'seo' | 'team' | 'stock' | 'reviews';
+export type Section = 'dashboard' | 'products' | 'enquiries' | 'categories' | 'settings' | 'appearance' | 'texts' | 'usage' | 'account' | 'guide' | 'seo' | 'team' | 'stock' | 'reviews' | 'assistant';
 
 export function AdminShell({ s, title, children }: { s: Settings; title: string; children: Child }) {
   const lang = ui(s).lang;
@@ -36,7 +36,7 @@ export function AdminShell({ s, title, children }: { s: Settings; title: string;
   );
 }
 
-/** Menu items that only show in the side menu on a computer; on phones they are under Account → More. */
+/** Menu items that only show in the side menu on a computer; on phones they are under Account → More (the owner's AI assistant too). */
 const MORE: Section[] = ['categories', 'appearance', 'texts', 'seo', 'usage', 'guide'];
 
 export function AdminLayout({ s, title, section, notice, error, children, actions }: { s: Settings; title: string; section: Section; notice?: string; error?: string; children: Child; actions?: Child }) {
@@ -50,6 +50,7 @@ export function AdminLayout({ s, title, section, notice, error, children, action
     ['dashboard', t('Overview'), '/admin', <IconGrid />],
     ['stock', t('Stock'), '/admin/stock', <IconBox />],
     ...(sales.perms.leads !== 'none' ? [['enquiries', t('Leads'), '/admin/enquiries', <IconMail />] as [Section, string, string, any]] : []),
+    ...(s.admin?.assistant && sales.perms.assistant ? [['assistant', t('AI assistant'), '/admin/assistant', <IconSpark />] as [Section, string, string, any]] : []),
     ['account', t('Account'), '/admin/account', <IconUser />],
     ['guide', t('Guide'), '/admin/guide', <IconHelp />],
   ] : [
@@ -58,6 +59,7 @@ export function AdminLayout({ s, title, section, notice, error, children, action
     ['enquiries', t('Enquiries'), '/admin/enquiries', <IconMail />],
     ...(s.admin?.team ? [['team', t('Sales team'), '/admin/team', <IconUsers />] as [Section, string, string, any]] : []),
     ...(s.admin?.reviews ? [['reviews', t('Reviews'), '/admin/reviews', <IconStar />] as [Section, string, string, any]] : []),
+    ...(s.admin?.assistant ? [['assistant', t('AI assistant'), '/admin/assistant', <IconSpark />] as [Section, string, string, any]] : []),
     ['categories', t('Categories'), '/admin/categories', <IconTag />],
     ['settings', t('Store settings'), '/admin/settings', <IconSettings />],
     ['appearance', t('Appearance'), '/admin/appearance', <IconPalette />],
@@ -78,7 +80,7 @@ export function AdminLayout({ s, title, section, notice, error, children, action
           </a>
           <nav class="side-nav" aria-label={t("Admin")}>
             {items.map(([key, label, href, icon]) => (
-              <a href={href} aria-current={section === key ? 'page' : undefined} class={MORE.includes(key) ? 'nav-more' : undefined} data-tour={`nav-${key}`}>
+              <a href={href} aria-current={section === key ? 'page' : undefined} class={MORE.includes(key) || (key === 'assistant' && !sales) ? 'nav-more' : undefined} data-tour={`nav-${key}`}>
                 {icon}
                 <span>{label}</span>
                 {key === 'enquiries' && unread > 0 && <span class="nav-count" aria-label={t('{n} new', { n: unread })}>{unread > 99 ? '99+' : unread}</span>}

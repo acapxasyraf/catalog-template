@@ -52,6 +52,7 @@ There is no separate frontend build. `wrangler deploy` ships everything.
 - Sales team (switched on per store from the hub): salespeople with their own login that shows only what the owner allows, a personal link that sends buyers to their WhatsApp, and leads counted per salesperson. See *Sales team* below
 - Listing location: state, town, optional street address and map link per listing (or the store's own place), Open in Maps, State and Town filters when listings are in several places. See *Listing location* below
 - Reviews (switched on per store from the hub): one-time review links for buyers, every review read by the owner first, public replies, and the owner's choice of what the site shows. See *Reviews* below
+- AI assistant (switched on per store from the hub): connect Claude, ChatGPT or another AI app through MCP and manage listings by asking it, with the store's own login and permissions. See *AI assistant* below
 
 ## Run locally
 
@@ -90,6 +91,10 @@ create the admin account; the form asks for the setup token. Without the secret,
 any address other than localhost. Once the account exists the token is no longer used. Use
 **Store settings** to fill in the store's details, or run `npm run db:seed:remote` first to try the
 demo data.
+
+The AI assistant (see *AI assistant*) keeps its sign-ins in a KV namespace. `npm run deploy` finds or
+creates one named `<worker>-oauth` and binds it as `OAUTH_KV` (set `KV_NAMESPACE_ID` to use another).
+If the deploy cannot make it, the store deploys without it and the assistant stays unavailable.
 
 To use your own domain, set `CUSTOM_DOMAIN` (for example `shop.example.my`) in `store.config.json` or as a GitHub variable. The domain must be on Cloudflare in the same account. Deploys attach it, and the workers.dev address redirects to it.
 
@@ -362,6 +367,47 @@ never leave the admin. There is no review structured data for search engines (Go
 stars for reviews a business collects about itself).
 
 **Salespeople** see their own reviews that are on the site, and their average, on their Overview (while the site shows reviews).
+
+## AI assistant
+
+Switched on for a store from the hub (**Features → AI assistant**); off everywhere until then, and
+off again if the store loses its `HUB_SECRET` or its `OAUTH_KV` binding. While it is off, every
+assistant address (`/mcp`, `/authorize`, `/oauth/token`, `/register`, `/.well-known/oauth-…`)
+answers 404 and nothing is written.
+
+**Connecting.** The admin's **AI assistant** page shows the store's connection address
+(`https://<store>/mcp`) with steps for Claude (Settings → Connectors → Add custom connector) and
+ChatGPT (Settings → Connectors, or Apps with developer mode). The app registers itself (OAuth
+dynamic client registration), sends the person to the store's own login, then to an approval page
+("Catalogger · <store>"). Support sign-ins from the hub cannot approve. The page lists connected apps
+(when connected, last used) with **Disconnect**; the owner sees everyone's.
+
+**Tools** (MCP server "Catalogger: <store>", stateless Streamable HTTP):
+
+| Tool | What it does | Who |
+|---|---|---|
+| `store_summary` | name, address, currency, counts (shown, hidden, sold), categories | all |
+| `find_listings` | words, category, availability, shown/hidden, price range, state and town; 20 a page | all (salespeople: what they may see) |
+| `get_listing` | everything about one listing: options with prices, location, photos, views and enquiries (30 days); lowest price and private note when allowed | all |
+| `add_listing` | a new listing, hidden unless `show: true`; photos from web addresses; an unknown category is created (owner) | owner; salespeople with "edit" (always hidden, no new categories) |
+| `update_listing` | only the fields given change; a new price or availability applies to every option | owner; salespeople with "edit" |
+| `set_availability` | in stock / low / sold / to order on up to 50 listings and all their options | owner; salespeople with "edit" |
+| `show_or_hide` | show or hide listings on the site | owner |
+| `delete_listing` | delete a listing and its photos (marked destructive, so apps ask first) | owner |
+| `recent_activity` | views and enquiries over 1–90 days: totals, most viewed, most asked about, viewed but never asked about, latest enquiries | owner; salespeople by their "leads" permission |
+
+Changes go through the same save as the admin form (search index, filters, IndexNow) and appear in
+Account → Activity as `assistant_<tool>` with the person and app name.
+
+**Salespeople** connect only when the owner switches on **May connect an AI assistant** for them on
+the Sales team page. Switching that off, switching the person off, removing them, switching Sales
+team off, or switching the feature off ends their connections at once.
+
+**Free plan.** KV allows about 1,000 writes a day per Cloudflare account, so: access tokens last a
+day and refresh tokens 30 days; new apps are limited to 3 an hour per address and 10 a day per
+store; tool calls to 60 a minute and changes to 500 a day per connection; "last used" is written at
+most hourly. Counters and connections live in D1 (`assistant_grants`, `assistant_counts`, migration
+`0010`). The hub's status shows connections and calls in the last 7 days.
 
 ## Listing location
 

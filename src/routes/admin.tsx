@@ -25,6 +25,8 @@ import { AVAILABILITY_KEYS, DEFAULT_WORDING, DEFAULT_WORDING_MS, WORDING_PRESETS
 import { AuthPage } from '../views/admin/layout';
 import { AccountPage, CategoriesPage, Dashboard, ProductForm, ProductsList, SettingsPage } from '../views/admin/pages';
 import { cleanMapUrl, placeText, stateCode, storePlaceText } from '../lib/location';
+import { assistantMissingKv, assistantOn } from '../lib/assistant';
+import { announceSlugs, categorySlug, ensureCategory, saveListingInput, slugsOf, syncImages } from '../lib/listing-save';
 
 /** Towns already used on listings, suggested on the listing form (template 1.11). */
 const usedTowns = async (db: D1Database) =>
@@ -39,6 +41,7 @@ import { isKind, kindOf, parseAttrs } from '../lib/kinds';
 import { GuidePage } from '../views/admin/guide';
 import { listMembers, memberByUser, salesAllowed, teamOn, type Member } from '../lib/team';
 import { team } from './team';
+import { assistantAdmin } from './assistant';
 import { reviews } from './reviews';
 import { publicReviews, reviewsOn, reviewsPublic, type PublicReview } from '../lib/reviews';
 import { SalesHome, StockPage, StockView } from '../views/admin/sales';
@@ -155,7 +158,8 @@ admin.post('/login', async (c) => {
   ]);
   await createSession(c, user.id);
   const next = String(body.next ?? '');
-  return c.redirect(next.startsWith('/admin') && !next.startsWith('//') ? next : '/admin');
+  // Back to where the login was asked for: an admin page, or an AI app's approval page (template 1.12).
+  return c.redirect((next.startsWith('/admin') || next.startsWith('/authorize?')) && !next.startsWith('//') ? next : '/admin');
 });
 /**
  * A salesperson may sign in only while the hub has the sales team switched on, the store is still
@@ -340,7 +344,7 @@ admin.use('*', async (c, next) => {
   try { usage = usageRow.results[0] ? JSON.parse((usageRow.results[0] as { value: string }).value) : null; } catch { /* re-measured below */ }
   const hub = !!(c.env.HUB_URL && c.env.HUB_SECRET);
   const unreadN = user.member?.perms.leads === 'none' ? 0 : (unread.results[0] as { n: number }).n;
-  c.get('settings').admin = { usage, unread: unreadN, support: user.support, hub, tour: tourState(user, hub), team: teamOn(c.env, c.get('settings')), sales: user.member, reviews: showReviews, reviewsAsk: reviewsOn(c.env, c.get('settings')), reviewsUnseen: (unseen.results[0] as { n: number }).n };
+  c.get('settings').admin = { usage, unread: unreadN, support: user.support, hub, tour: tourState(user, hub), team: teamOn(c.env, c.get('settings')), assistant: assistantOn(c.env, c.get('settings')) || (!user.member && assistantMissingKv(c.env, c.get('settings'))), sales: user.member, reviews: showReviews, reviewsAsk: reviewsOn(c.env, c.get('settings')), reviewsUnseen: (unseen.results[0] as { n: number }).n };
   // Listings written before this template version are brought in line with their types once.
   await ensureListingsCurrent(db, c.get('settings'));
   // The daily cron keeps this fresh; this covers stores deployed without it.
@@ -622,57 +626,6 @@ admin.post('/import', async (c) => {
   return c.html(<ImportPreview s={s} token={token} fileName={file.name} plan={plan} total={total} />);
 });
 
-async function ensureCategory(db: D1Database, name: string, cache: Map<string, number>) {
-  const k = name.toLowerCase();
-  if (cache.has(k)) return cache.get(k)!;
-  const hit = await db.prepare('SELECT id FROM categories WHERE lower(name) = ?').bind(k).first<{ id: number }>();
-  if (hit) return cache.set(k, hit.id).get(k)!;
-  const max = await db.prepare('SELECT COALESCE(MAX(sort), 0) AS m FROM categories').first<{ m: number }>();
-  const r = await db.prepare('INSERT INTO categories (name, slug, sort) VALUES (?, ?, ?)').bind(name, await categorySlug(db, name), (max?.m ?? 0) + 1).run();
-  return cache.set(k, r.meta.last_row_id as number).get(k)!;
-}
-
-/** Applies a product's photo list from the sheet: keeps known photos, downloads new web addresses. */
-async function syncImages(env: Env, t: T, blocked: boolean, origin: string, productId: number, title: string, refs: string[], budget: { left: number }, warnings: string[]) {
-  const db = env.DB;
-  const current = await productImages(db, productId);
-  budget.left--;
-  const next: { key: string; source: string; existing?: ProductImage }[] = [];
-  for (const ref of refs.slice(0, 12)) {
-    let key: string | null = null;
-    if (ref.startsWith('ph:')) key = ref;
-    else if (ref.startsWith(`${origin}/media/`) || ref.startsWith('/media/')) key = ref.replace(origin, '').slice('/media/'.length);
-    const existing = current.find((i) => (key && i.key === key) || (!key && i.source_url === ref));
-    if (existing) { next.push({ key: existing.key, source: existing.source_url ?? '', existing }); continue; }
-    if (key) { next.push({ key, source: '' }); continue; }
-    if (!/^https?:\/\//i.test(ref)) { warnings.push(t('“{title}”: “{ref}” is not a web address, skipped.', { title, ref })); continue; }
-    if (budget.left < 3) { warnings.push(t('“{title}”: stopped downloading photos to stay within limits. Run the same file again to fetch the rest.', { title })); break; }
-    if (blocked) { warnings.push(t('“{title}”: photo skipped, because new photos are paused near the free storage limit.', { title })); break; }
-    try {
-      budget.left -= 2;
-      next.push({ key: await fetchImage(env, ref, 'products'), source: ref });
-    } catch (e) {
-      warnings.push(`“${title}”: ${e instanceof UserError ? e.say(t) : t('photo download failed.')}`);
-    }
-  }
-  const keepIds = new Set(next.map((n) => n.existing?.id).filter(Boolean));
-  const stmts: D1PreparedStatement[] = [];
-  for (const img of current) {
-    if (keepIds.has(img.id)) continue;
-    stmts.push(db.prepare('DELETE FROM product_images WHERE id = ?').bind(img.id));
-  }
-  next.forEach((n, i) => {
-    stmts.push(
-      n.existing
-        ? db.prepare('UPDATE product_images SET sort = ? WHERE id = ?').bind(i, n.existing.id)
-        : db.prepare('INSERT INTO product_images (product_id, key, alt, sort, source_url) VALUES (?, ?, ?, ?, ?)').bind(productId, n.key, title, i, n.source),
-    );
-  });
-  if (stmts.length) { await db.batch(stmts); budget.left--; }
-  const dropped = current.filter((img) => !keepIds.has(img.id) && !next.some((n) => n.key === img.key)).map((img) => img.key);
-  if (dropped.length) { await deleteUnusedImages(env, dropped); budget.left -= 2; }
-}
-
 admin.post('/import/apply', async (c) => {
   const db = c.env.DB;
   const s = c.get('settings');
@@ -767,36 +720,10 @@ function readVariants(body: Record<string, unknown>): VariantInput[] {
   }));
 }
 
-/** Web addresses of listings, for telling search engines what changed. */
-async function slugsOf(db: D1Database, ids: number[]) {
-  const out: string[] = [];
-  for (let i = 0; i < ids.length; i += 90) {
-    const ch = ids.slice(i, i + 90);
-    const { results } = await db.prepare(`SELECT slug FROM products WHERE id IN (${ch.map(() => '?').join(',')})`).bind(...ch).all<{ slug: string }>();
-    out.push(...results.map((r) => r.slug));
-  }
-  return out;
-}
-
 /** Tells IndexNow search engines about changed or removed listings, after the response (see lib/aiseo.ts). */
 function announce(c: C, slugs: string[]) {
-  const s = c.get('settings');
-  if (!s.seo.indexNow || !slugs.length) return;
   const origin = c.env.PUBLIC_HOST ? `https://${c.env.PUBLIC_HOST}` : new URL(c.req.url).origin;
-  const other = s.languageSwitch ? (s.language === 'en' ? 'ms' : 'en') : null;
-  const paths = slugs.flatMap((slug) => [`/p/${slug}`, ...(other ? [`/${other}/p/${slug}`] : [])]);
-  c.executionCtx.waitUntil(
-    (async () => {
-      let cur = s;
-      if (!/^[a-f0-9]{32}$/.test(cur.seo.indexNowKey)) {
-        // The first announcement creates the key the search engines check at /<key>.txt.
-        cur = await getSettings(c.env.DB);
-        cur.seo.indexNowKey = newIndexNowKey();
-        await saveSettings(c.env.DB, cur);
-      }
-      await pingIndexNow(cur, origin, paths);
-    })().catch((e) => console.error('IndexNow failed', e)),
-  );
+  c.executionCtx.waitUntil(announceSlugs(c.env, c.get('settings'), origin, slugs).catch((e) => console.error('IndexNow failed', e)));
 }
 
 async function saveProduct(c: C, id: number | null) {
@@ -873,8 +800,12 @@ async function saveProduct(c: C, id: number | null) {
     throw e;
   }
 
-  id = await upsertProduct(
-    db,
+  // The same save as the AI assistant's tools (lib/listing-save.ts): shown/featured and owner-only fields by role.
+  id = await saveListingInput(
+    env,
+    s,
+    member ?? null,
+    id,
     {
       title,
       slug: str('slug', 80),
@@ -896,15 +827,8 @@ async function saveProduct(c: C, id: number | null) {
       variants,
       location,
     },
-    id,
+    { lowestCents: parseMoney(str('lowest_price')), privateNote: str('private_note', 2000) },
   );
-  if (member) {
-    if (!existing0) await db.prepare('UPDATE products SET added_by = ? WHERE id = ?').bind(member.id, id).run();
-  } else {
-    await db.prepare('UPDATE products SET lowest_cents = ?, private_note = ? WHERE id = ?').bind(parseMoney(str('lowest_price')), str('private_note', 2000), id).run();
-  }
-  await refreshListings(db, s, { ids: [id] });
-  await syncStorePlaceText(db, storePlaceText(s));
 
   // Remove photos the admin ticked.
   const existing = await productImages(db, id);
@@ -1018,15 +942,6 @@ admin.post('/products/:id{[0-9]+}/duplicate', async (c) => {
 admin.get('/categories', async (c) => {
   return c.html(<CategoriesPage s={c.get('settings')} categories={await listCategories(c.env.DB, false)} notice={notice(c)} />);
 });
-async function categorySlug(db: D1Database, name: string, exceptId?: number) {
-  const base = slugify(name);
-  for (let i = 1; i < 100; i++) {
-    const slug = i === 1 ? base : `${base}-${i}`;
-    const hit = await db.prepare('SELECT id FROM categories WHERE slug = ?').bind(slug).first<{ id: number }>();
-    if (!hit || hit.id === exceptId) return slug;
-  }
-  return `${base}-${Date.now()}`;
-}
 admin.post('/categories', async (c) => {
   const body = await c.req.parseBody();
   const name = String(body.name ?? '').trim().slice(0, 60);
@@ -1519,5 +1434,6 @@ admin.post('/usage/check', async (c) => {
 
 // The owner's Sales team page (template 1.8), behind the same sign-in and access checks.
 admin.route('/team', team);
+admin.route('/assistant', assistantAdmin);
 // The owner's Reviews page (template 1.9).
 admin.route('/reviews', reviews);

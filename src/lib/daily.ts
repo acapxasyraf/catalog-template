@@ -1,4 +1,5 @@
 import { pruneLogs } from './activity';
+import { pruneCounts } from './assistant';
 import { ensureListingsCurrent } from './listings';
 import { getSettings } from './settings';
 import { refreshUsage } from './usage';
@@ -13,6 +14,7 @@ export async function runDaily(env: Env) {
   const jobs: [string, () => Promise<unknown>][] = [
     ['usage check', () => refreshUsage(env)],
     ['clean-up', () => pruneLogs(env.DB)],
+    ['assistant counters', () => pruneCounts(env.DB)],
     ['listing update', () => getSettings(env.DB).then((s) => ensureListingsCurrent(env.DB, s))],
   ];
   const failed: string[] = [];

@@ -1084,6 +1084,14 @@ const ACTIVITY: Record<string, string> = {
   feature_on: msg('Sales team switched on'),
   feature_off: msg('Sales team switched off'),
   feature_changed: msg('Sales team limit changed'),
+  // AI assistant (template 1.12): the detail ends with who and which app.
+  assistant_connected: msg('Connected an AI app'),
+  assistant_disconnected: msg('Disconnected an AI app'),
+  assistant_add_listing: msg('Added via AI assistant'),
+  assistant_update_listing: msg('Edited via AI assistant'),
+  assistant_set_availability: msg('Availability set via AI assistant'),
+  assistant_show_or_hide: msg('Shown or hidden via AI assistant'),
+  assistant_delete_listing: msg('Deleted via AI assistant'),
 };
 const BULK: Record<string, string> = {
   publish: msg('Show in store'), unpublish: msg('Hide from store'), feature: msg('Feature on home page'), unfeature: msg('Stop featuring'),
@@ -1148,6 +1156,7 @@ export function AccountPage({ s, email, activity, hub, notice, error }: { s: Set
       <section class="panel narrow more-links">
         <h2>{t('More')}</h2>
         <ul class="todo">
+          {s.admin?.assistant && !s.admin.sales && <li><a href="/admin/assistant">{t('AI assistant')}</a></li>}
           <li><a href="/admin/categories">{t('Categories')}</a></li>
           <li><a href="/admin/appearance">{t('Appearance')}</a></li>
           <li><a href="/admin/texts">{t('Texts')}</a></li>

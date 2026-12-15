@@ -27,6 +27,10 @@ function PermFields({ s, p, id }: { s: Settings; p: Perms; id: string }) {
       <label class="switch switch-sm"><input type="checkbox" name="perm_lowest" value="1" checked={p.lowest} /> <span>{t('See the lowest price')}</span></label>
       <label class="switch switch-sm"><input type="checkbox" name="perm_notes" value="1" checked={p.notes} /> <span>{t('See private notes')}</span></label>
       <label class="switch switch-sm"><input type="checkbox" name="perm_edit" value="1" checked={p.edit} /> <span>{t('Add and edit {many}', w)}</span></label>
+      {/* AI assistant (1.12): shown while the hub has it on; kept as it is while off. */}
+      {s.admin?.assistant
+        ? <label class="switch switch-sm"><input type="checkbox" name="perm_assistant" value="1" checked={p.assistant} /> <span>{t('May connect an AI assistant')}</span></label>
+        : p.assistant && <input type="hidden" name="perm_assistant" value="1" />}
       <label class="field field-inline">
         <span>{t('Leads')}</span>
         <select name="perm_leads" id={`${id}-leads`}>

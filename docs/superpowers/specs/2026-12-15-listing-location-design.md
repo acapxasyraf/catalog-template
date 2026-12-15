@@ -28,8 +28,7 @@ read and set it.
 - A map of all listings, distance search ("within 20 km"), or geocoding addresses into coordinates.
 - Branches as their own records (with hours, phone, salespeople). Towns already used are suggested
   instead, which covers a few branches.
-- Locations outside Malaysia in the state list (the field also takes free text for other countries;
-  see below).
+- States outside Malaysia (other countries get town, address and map link; see the calls below).
 
 ## Anti-goals
 
@@ -93,6 +92,34 @@ read and set it.
   (address only if filled in). Property listings: `address` on the listing.
 - Markdown listing pages and llms.txt: a "Location" line.
 - The hub's status is unchanged.
+
+## Calls made after the builder check
+
+- **Partly filled locations**: a listing uses the store's place only when it has neither a state nor
+  a town. Parts are never mixed: a listing with only a town shows only the town, one with only a
+  state only the state. On the form, typing a town while State says "Same as the store" saves the
+  store's state with it (that is what the owner means). Filters are two independent lists, State and
+  Town (Town narrowed by the chosen state), each with counts; a town without a state is still in the
+  Town list.
+- **Outside Malaysia**: the state list is Malaysia only. When the store's country (Search & AI) is
+  not Malaysia, the State field, filter and CSV checks are hidden or skipped; town, address and map
+  link work the same. The store's fallback state is its Search & AI region matched to a code by name
+  (English, Malay and common forms: "Penang", "KL", "Kuala Lumpur", "N. Sembilan"…); unmatched, the
+  fallback is the city alone.
+- **Property's old `location` detail**: moved completely into the new fields by the migration, then
+  removed from `attrs` (nothing is lost: the full text is kept as described below). The `location`
+  field leaves the property type. CSV imports route a "Location"/"Lokasi"/"Alamat" line in `details`
+  into the location columns instead of specifications.
+- **Messy old values**: split on commas. A last part naming a state becomes `state`; the part before
+  it, without a postcode, becomes `town` (up to 60 characters). When the value had more than town and
+  state (a street, a postcode), the whole original text (without the state) becomes `address`. It was
+  already public as the listing's location, so nothing new is shown.
+- **Structured data**: Product and Car listings, property included (it stays Product), get
+  `offers.availableAtOrFrom` = a `Place` with a `PostalAddress` (addressLocality = town,
+  addressRegion = state name, addressCountry; streetAddress only if `address` is filled in). Services
+  get `areaServed` with the same place. A listing using the store's place points
+  `availableAtOrFrom` / `areaServed` at the store's own business entry (`@id`). No `address` property
+  on Product.
 
 ## Left to the builder
 

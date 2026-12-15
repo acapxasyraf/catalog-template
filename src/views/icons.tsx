@@ -45,6 +45,8 @@ export const IconPalette = (p: P) => svg(<><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1
 export const IconText = (p: P) => svg(<><path d="M4 6V4h16v2M12 4v16M9 20h6" /></>, p);
 export const IconUser = (p: P) => svg(<><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>, p);
 export const IconUsers = (p: P) => svg(<><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14a6.5 6.5 0 0 1 3.5 6" /></>, p);
+/** AI assistant (template 1.12). */
+export const IconSpark = (p: P) => svg(<><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></>, p);
 export const IconStar = (p: P) => svg(<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />, p);
 export const IconLogout = (p: P) => svg(<><path d="M15 4h4v16h-4" /><path d="M10 8l-4 4 4 4M6 12h10" /></>, p);
 export const IconExternal = (p: P) => svg(<><path d="M14 4h6v6M20 4l-9 9" /><path d="M18 14v6H4V6h6" /></>, p);

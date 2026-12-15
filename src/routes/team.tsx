@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { newToken, sha256 } from '../lib/auth';
 import { logActivity } from '../lib/activity';
+import { revokeGrants } from '../lib/assistant';
 import { tr } from '../lib/i18n';
 import { deleteImage, putImage, UserError } from '../lib/media';
 import { activeCount, listMembers, memberById, normalizePerms, teamOn, uniqueCode, type Member, type Perms } from '../lib/team';
@@ -53,6 +54,7 @@ function readForm(body: Record<string, unknown>): TeamDraft {
     lowest: body.perm_lowest === '1',
     notes: body.perm_notes === '1',
     edit: body.perm_edit === '1',
+    assistant: body.perm_assistant === '1',
     leads: str(body.perm_leads, 8),
   });
   return { name: str(body.name, 60), email: str(body.email, 120).toLowerCase(), whatsapp: str(body.whatsapp, 30), phone: str(body.phone, 30), perms };
@@ -143,6 +145,8 @@ team.post('/:id{[0-9]+}', async (c) => {
     db.prepare('UPDATE admin_users SET email = ? WHERE id = ?').bind(d.email, m.userId),
     logActivity(db, 'owner', 'team_changed', d.name),
   ]);
+  // Without the AI permission, their AI app connections end at once (template 1.12).
+  if (!d.perms.assistant) await revokeGrants(c.env, { userId: m.userId! });
   return c.redirect('/admin/team?n=saved');
 });
 
@@ -165,6 +169,7 @@ team.post('/:id{[0-9]+}/active', async (c) => {
     ...(on ? [] : [db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(m.userId)]),
     logActivity(db, 'owner', on ? 'team_on' : 'team_off', m.name),
   ]);
+  if (!on) await revokeGrants(c.env, { userId: m.userId! });
   return c.redirect(`/admin/team?n=${on ? 'on' : 'off'}`);
 });
 
@@ -174,6 +179,7 @@ team.post('/:id{[0-9]+}/remove', async (c) => {
   const m = await current(c);
   if (!m) return c.notFound();
   await deleteImage(c.env, m.photo);
+  await revokeGrants(c.env, { userId: m.userId! });
   await db.batch([
     db.prepare("UPDATE team_members SET user_id = NULL, active = 0, photo = '' WHERE id = ?").bind(m.id),
     db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(m.userId),

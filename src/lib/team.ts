@@ -139,5 +139,10 @@ export function salesAllowed(method: string, path: string, perms: Perms): boolea
   if (perms.edit) {
     if (p === '/admin/products/new' || /^\/admin\/products\/\d+$/.test(p)) return true;
   }
+  // AI assistant (1.12): their own connections, with the owner's permission (the page checks the feature).
+  if (perms.assistant) {
+    if (get && p === '/admin/assistant') return true;
+    if (!get && /^\/admin\/assistant\/[A-Za-z0-9_-]+\/disconnect$/.test(p)) return true;
+  }
   return false;
 }

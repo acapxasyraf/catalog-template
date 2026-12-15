@@ -108,6 +108,7 @@ async function token(params) {
 
 /** A full connection: register, consent, code for tokens. */
 async function connect(browser, who, name = 'Test AI') {
+  clearCounters(); // the registration limits are checked in the oauth section; here they would get in the way
   const client = (await register(name)).json;
   const pkce = newPkce();
   const ctx = await browser.newContext();
@@ -142,7 +143,7 @@ async function tool(access, name, args = {}) {
 /** Resets the local limit counters, so later sections can register apps again. */
 function clearCounters() {
   const { execFileSync } = require('child_process');
-  execFileSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--local', '--command', 'DELETE FROM assistant_counts'], { cwd: __dirname + '/..', stdio: 'ignore' });
+  execFileSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--local', '--command', "DELETE FROM assistant_counts WHERE key LIKE 'register%' OR key LIKE 'changes:%'"], { cwd: __dirname + '/..', stdio: 'ignore' });
 }
 
 /** KV keys in the local OAuth store. */
@@ -331,9 +332,10 @@ sections.read = async (browser) => {
   await setFeatures({ assistant: { on: true }, team: { on: false } });
   ok((await tool(at.access_token, 'store_summary')).status === 401, 'Salespeople are refused while the Sales team is off');
   await setFeatures({ assistant: { on: true }, team: { on: true } });
-  ok((await tool(at.access_token, 'store_summary')).status === 200, '…and work again when it is back on (grant not revoked)');
+  ok((await tool(at.access_token, 'store_summary')).status === 401, '…and their connections stay ended when it is back on: they connect again');
   const lu = sql(`SELECT last_used_at FROM assistant_grants WHERE client_name = 'Ali AI'`)[0];
   ok(lu && lu.last_used_at, '"Last used" is recorded');
+  state.aliAccess = (await connect(browser, ali, 'Ali AI')).access_token;
   clearCounters();
 };
 
@@ -399,7 +401,7 @@ sections.write = async (browser) => {
   ok((await tool(S, 'set_availability', { ids: [sadd2.data.id], availability: 'low_stock' })).isError, 'Without "edit", changes are refused');
   sql(`UPDATE team_members SET perms = json_set(perms, '$.edit', json('true')) WHERE id = ${ali.memberId}`);
   // 500 changes a day per connection.
-  const gid = sql(`SELECT id FROM assistant_grants WHERE client_name = 'Ali AI'`)[0].id;
+  const gid = sql(`SELECT id FROM assistant_grants WHERE client_name = 'Ali AI' AND revoked_at IS NULL ORDER BY created_at DESC`)[0].id;
   sql(`INSERT OR REPLACE INTO assistant_counts (key, window, n) VALUES ('changes:${gid}', date('now'), 500)`);
   const over = await tool(S, 'set_availability', { ids: [sadd2.data.id], availability: 'low_stock' });
   ok(over.isError && /500/.test(JSON.stringify(over.data)), 'The 501st change in a day is refused');
@@ -445,6 +447,89 @@ sections.activity = async (browser) => {
   const none = await tool(S, 'recent_activity', { days: 7 });
   ok(!none.isError && none.data.totals.enquiries === undefined && none.data.latestEnquiries === undefined && none.data.totals.views === 26, 'With leads "none": views only, no enquiries');
   sql(`UPDATE team_members SET perms = json_set(perms, '$.leads', 'own') WHERE id = ${ali.memberId}`);
+};
+
+async function signIn(browser, who) {
+  const ctx = await browser.newContext();
+  const p = await ctx.newPage();
+  p.on('dialog', (d) => d.accept()); // Disconnect asks first
+  await p.goto(BASE + '/admin/login');
+  await login(p, who);
+  return { ctx, p };
+}
+const formPost = (page, path, form = {}) => page.request.post(BASE + path, { form, headers: { origin: BASE }, maxRedirects: 0 });
+
+sections.admin = async (browser) => {
+  log('# Admin page, Sales team switch, hub');
+  await setFeatures({ assistant: { on: true }, team: { on: true } });
+  await ensureOwner(browser);
+  let ali = state.ali;
+  if (!ali) ali = makeSales('Ali Rahman', 'ali@example.com', 'ali-password-123', { hidden: false, lowest: false, notes: false, leads: 'own', edit: true, assistant: true });
+  sql(`UPDATE team_members SET perms = json_set(perms, '$.assistant', json('true')) WHERE id = ${ali.memberId}`);
+  const mine = await connect(browser, OWNER, 'Owner Phone AI');
+  const alis = await connect(browser, ali, 'Ali Laptop AI');
+  ok((await tool(mine.access_token, 'store_summary')).status === 200 && (await tool(alis.access_token, 'store_summary')).status === 200, 'Two connections work');
+
+  const { ctx, p } = await signIn(browser, OWNER);
+  await p.goto(BASE + '/admin/assistant');
+  ok(new URL(p.url()).pathname === '/admin/assistant', 'The owner opens AI assistant');
+  ok(await p.isVisible('.side-nav a[href="/admin/assistant"]'), 'It is in the menu');
+  ok((await p.inputValue('[data-mcp-address]')) === `${BASE}/mcp` && (await p.isVisible('[data-copy]')), 'The connection address with a Copy button');
+  const text = await p.textContent('main');
+  ok(/Claude/.test(text) && /ChatGPT/.test(text) && /Connectors/.test(text), 'Steps for Claude and ChatGPT');
+  ok(/Owner Phone AI/.test(text) && /Ali Laptop AI/.test(text) && /Ali Rahman/.test(text), 'The owner sees their own and salespeople\'s connections, with who');
+  // Disconnect the owner's.
+  const gid = sql(`SELECT id FROM assistant_grants WHERE client_name = 'Owner Phone AI' AND revoked_at IS NULL`)[0].id;
+  await Promise.all([p.waitForLoadState('networkidle'), p.click(`form[action="/admin/assistant/${gid}/disconnect"] button`)]);
+  ok(/Disconnected/i.test(await p.textContent('main')), 'Disconnect says so');
+  ok((await tool(mine.access_token, 'store_summary')).status === 401, 'Its token is refused at once');
+  ok(sql(`SELECT revoked_at FROM assistant_grants WHERE id = '${gid}'`)[0].revoked_at, 'and it is marked ended');
+  ok(sql(`SELECT COUNT(*) AS n FROM activity WHERE action = 'assistant_disconnected'`)[0].n >= 1, 'Disconnecting is in the activity log');
+  // The Sales team page has the switch; switching it off ends their connections.
+  await p.goto(BASE + '/admin/team');
+  ok((await p.locator('input[name=perm_assistant]').count()) > 0, 'Sales team has "May connect an AI assistant"');
+  const r = await formPost(p, `/admin/team/${ali.memberId}`, { name: ali.name, email: ali.email, whatsapp: '012-345 6789', perm_leads: 'own', perm_edit: '1' });
+  ok(r.status() === 302, `Saving the salesperson without the switch (got ${r.status()})`);
+  ok((await tool(alis.access_token, 'store_summary')).status === 401 && sql(`SELECT COUNT(*) AS n FROM assistant_grants WHERE user_id = ${ali.userId} AND revoked_at IS NULL`)[0].n === 0, 'ends their connections');
+  ok(!JSON.parse(sql(`SELECT perms FROM team_members WHERE id = ${ali.memberId}`)[0].perms).assistant, 'and saves the permission off');
+  // A salesperson with the permission: their page lists only their own.
+  await formPost(p, `/admin/team/${ali.memberId}`, { name: ali.name, email: ali.email, whatsapp: '012-345 6789', perm_leads: 'own', perm_edit: '1', perm_assistant: '1' });
+  const alis2 = await connect(browser, ali, 'Ali Phone AI');
+  const own2 = await connect(browser, OWNER, 'Owner Tablet AI');
+  const sa = await signIn(browser, ali);
+  await sa.p.goto(BASE + '/admin/assistant');
+  ok(new URL(sa.p.url()).pathname === '/admin/assistant' && await sa.p.isVisible('.side-nav a[href="/admin/assistant"]'), 'A salesperson with the permission has the page');
+  const st = await sa.p.textContent('main');
+  ok(/Ali Phone AI/.test(st) && !/Owner Tablet AI/.test(st), 'and sees only their own connections');
+  const ownerGid = sql(`SELECT id FROM assistant_grants WHERE client_name = 'Owner Tablet AI'`)[0].id;
+  const steal = await formPost(sa.p, `/admin/assistant/${ownerGid}/disconnect`);
+  ok(steal.status() === 404 && (await tool(own2.access_token, 'store_summary')).status === 200, 'A salesperson cannot end the owner\'s connection');
+  // Switching the salesperson off ends theirs too.
+  await formPost(p, `/admin/team/${ali.memberId}/active`, { active: '0' });
+  ok((await tool(alis2.access_token, 'store_summary')).status === 401 && sql(`SELECT COUNT(*) AS n FROM assistant_grants WHERE user_id = ${ali.userId} AND revoked_at IS NULL`)[0].n === 0, 'Switching a salesperson off ends their connections');
+  await formPost(p, `/admin/team/${ali.memberId}/active`, { active: '1' });
+  await sa.ctx.close();
+  // Hub status.
+  const hs = await signed('GET', '/api/hub/status');
+  ok(hs.json.assistant && hs.json.assistant.grants === sql('SELECT COUNT(*) AS n FROM assistant_grants WHERE revoked_at IS NULL')[0].n && hs.json.assistant.grants >= 1 && hs.json.assistant.callsWeek >= 3, `Hub status: connections and calls this week (${JSON.stringify(hs.json.assistant)})`);
+  // Guide article while on.
+  await p.goto(BASE + '/admin/guide');
+  ok(await p.isVisible('#assistant'), 'The guide has an AI assistant article');
+  // Malay: no English left on the page.
+  sql(`UPDATE settings SET value = json_set(value, '$.adminLanguage', 'ms') WHERE key = 'store'`);
+  await p.goto(BASE + '/admin/assistant');
+  const ms = await p.textContent('main');
+  ok(!/Disconnect\b|Connection address|Connected apps|Last used|No apps connected/.test(ms) && /Putuskan|Alamat sambungan/.test(ms), 'The Malay page has no English left');
+  sql(`UPDATE settings SET value = json_set(value, '$.adminLanguage', 'en') WHERE key = 'store'`);
+  // The hub switches it off: every connection ends, the page and menu item go.
+  await setFeatures({ assistant: { on: false }, team: { on: true } });
+  ok((await tool(own2.access_token, 'store_summary')).status === 404 && sql('SELECT COUNT(*) AS n FROM assistant_grants WHERE revoked_at IS NULL')[0].n === 0, 'Switched off from the hub: every connection is ended');
+  await p.goto(BASE + '/admin/assistant');
+  ok(new URL(p.url()).pathname !== '/admin/assistant' && !(await p.isVisible('.side-nav a[href="/admin/assistant"]')), 'and the page and menu item go');
+  await p.goto(BASE + '/admin/guide');
+  ok(!(await p.isVisible('#assistant')), 'and the guide article');
+  await ctx.close();
+  await setFeatures({ assistant: { on: true }, team: { on: true } });
 };
 
 (async () => {

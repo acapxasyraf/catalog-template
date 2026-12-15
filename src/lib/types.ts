@@ -92,7 +92,7 @@ export type Settings = {
   /** Per-request language context. Never saved. */
   ui?: Ui;
   /** Admin pages only: latest free-tier check and new-enquiry count. Never saved. */
-  admin?: { usage: UsageSnapshot | null; unread: number; support: string; hub: boolean; tour: { index: number; mandatory: boolean } | null; team: boolean; sales?: Member; reviews: boolean; reviewsUnseen: number; reviewsAsk: boolean };
+  admin?: { usage: UsageSnapshot | null; unread: number; support: string; hub: boolean; tour: { index: number; mandatory: boolean } | null; team: boolean; assistant: boolean; sales?: Member; reviews: boolean; reviewsUnseen: number; reviewsAsk: boolean };
 };
 
 export const DAYS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'] as const;

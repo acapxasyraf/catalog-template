@@ -448,6 +448,7 @@ export const mcpHandler = {
     const who = await person(env, s, (ctx as unknown as { props?: Partial<GrantProps> }).props);
     if (!who) return refuse(401, 'invalid_token', 'This connection has ended or is no longer allowed. Connect the store again.');
     if (!(await bump(env.DB, `calls:${who.grantId}`, minute(), CALLS_PER_MINUTE))) return refuse(429, 'too_many_requests', 'Too many requests this minute. Wait a moment.');
+    ctx.waitUntil(bump(env.DB, 'calls-day', day(), Number.MAX_SAFE_INTEGER).catch(() => {})); // the hub's "calls this week"
     ctx.waitUntil(touch(env.DB, who.grantId).catch((e) => console.error('assistant last used', e)));
     const origin = env.PUBLIC_HOST ? `https://${env.PUBLIC_HOST}` : new URL(req.url).origin;
     const server = buildServer(env, s, who, origin, (p) => ctx.waitUntil(p.catch((e) => console.error('assistant background', e))));

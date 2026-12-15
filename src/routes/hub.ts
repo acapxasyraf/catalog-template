@@ -10,6 +10,7 @@ import { visitStats } from '../lib/visits';
 import { meterLabel } from '../views/admin/layout';
 import { tr } from '../lib/i18n';
 import { FEATURE_KEYS, normalizeFeatures } from '../lib/team';
+import { assistantStatus, revokeGrants } from '../lib/assistant';
 import { reviewStats } from '../lib/reviews';
 import { getSettings, saveSettings } from '../lib/settings';
 import { saveFeatures } from '../lib/settings';
@@ -86,6 +87,8 @@ hub.get('/status', async (c) => {
     team: extra[3].results[0] as { members: number; active: number },
     // Template 1.9: reviews received (never their text or private notes).
     reviews: await reviewStats(db),
+    // AI assistant (1.12): open connections and tool calls over the last 7 days.
+    assistant: await assistantStatus(db),
     admins: admins.n,
     // When the owner finished the first-login admin tour (null: not yet; every admin account must take it).
     guideDoneAt: admins.n && admins.guided === admins.n ? admins.guide : null,
@@ -118,6 +121,9 @@ hub.post('/features', async (c) => {
   // Sales team switched off: salespeople are signed out at once (their accounts and links are kept).
   if (!features.team.on) logs.push(db.prepare("DELETE FROM sessions WHERE user_id IN (SELECT id FROM admin_users WHERE role = 'sales')"));
   if (logs.length) await db.batch(logs);
+  // AI assistant (1.12): switched off, every connection ends; Sales team off, salespeople's end.
+  if (!features.assistant.on) await revokeGrants(c.env, { all: true });
+  else if (!features.team.on) await revokeGrants(c.env, { sales: true });
   return c.json({ features });
 });
 

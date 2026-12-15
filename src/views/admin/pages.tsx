@@ -1148,6 +1148,7 @@ export function AccountPage({ s, email, activity, hub, notice, error }: { s: Set
       <section class="panel narrow more-links">
         <h2>{t('More')}</h2>
         <ul class="todo">
+          {s.admin?.assistant && !s.admin.sales && <li><a href="/admin/assistant">{t('AI assistant')}</a></li>}
           <li><a href="/admin/categories">{t('Categories')}</a></li>
           <li><a href="/admin/appearance">{t('Appearance')}</a></li>
           <li><a href="/admin/texts">{t('Texts')}</a></li>

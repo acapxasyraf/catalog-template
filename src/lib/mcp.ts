@@ -2,7 +2,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/cfworker';
 import { z } from 'zod';
-import { bump, minute } from './assistant';
+import { bump, day, minute } from './assistant';
+import { logActivity } from './activity';
+import { announceSlugs, deleteListing, saveListing, type ListingPatch } from './listing-save';
 import { placeOf, placeText, stateCode, stateName } from './location';
 import { getProductById, getProductBySlug, listCategories, listProducts, productImages, productVariants, type ListOptions } from './products';
 import { getSettings } from './settings';
@@ -26,6 +28,7 @@ export type GrantProps = { gid: string; userId: number; role: 'owner' | 'sales' 
 export type Person = { userId: number; role: 'owner' | 'sales'; member: Member | null; grantId: string; client: string };
 
 export const CALLS_PER_MINUTE = 60;
+export const CHANGES_PER_DAY = 500;
 
 /**
  * The person behind a connection, if the connection may still be used: listed and not ended in the
@@ -56,7 +59,7 @@ async function touch(db: D1Database, grantId: string) {
 
 /* ---------------- Shapes the tools answer with ---------------- */
 
-type Ctx = { env: Env; s: Settings; who: Person; origin: string };
+type Ctx = { env: Env; s: Settings; who: Person; origin: string; later: (p: Promise<unknown>) => void };
 
 const money = (cents: number | null | undefined) => (cents == null ? null : cents / 100);
 const isOwner = (x: Ctx) => x.who.role === 'owner';
@@ -103,7 +106,7 @@ const Availability = z.enum(AVAILABILITY_KEYS as [string, ...string[]]);
 
 /* ---------------- The server ---------------- */
 
-export function buildServer(env: Env, s: Settings, who: Person, origin: string): McpServer {
+export function buildServer(env: Env, s: Settings, who: Person, origin: string, later: (p: Promise<unknown>) => void = () => {}): McpServer {
   const server = new McpServer(
     { name: `Catalogger: ${s.storeName}`, version: TEMPLATE_VERSION },
     {
@@ -112,7 +115,7 @@ export function buildServer(env: Env, s: Settings, who: Person, origin: string):
       instructions: `Tools for the store "${s.storeName}" (${origin}). Prices are in ${s.currency}. Listings can be hidden from the site (shown: false). Ask before deleting anything.`,
     },
   );
-  const x: Ctx = { env, s, who, origin };
+  const x: Ctx = { env, s, who, origin, later };
   const db = env.DB;
 
   server.registerTool('store_summary', {
@@ -194,7 +197,159 @@ export function buildServer(env: Env, s: Settings, who: Person, origin: string):
     return result(await listingOut(x, p));
   });
 
+  registerChangeTools(server, x);
   return server;
+}
+
+/* ---------------- Change tools ---------------- */
+
+const Price = z.union([z.number(), z.string(), z.null()]).describe('An amount in the store currency, e.g. 45000 or "RM 45,000"; null for "price on request".');
+const patchShape = {
+  title: z.string().min(1).max(160).optional(),
+  summary: z.string().max(240).optional().describe('One line shown under the title.'),
+  description: z.string().max(20000).optional(),
+  price: Price.optional(),
+  wasPrice: Price.optional().describe('An earlier, higher price shown crossed out.'),
+  category: z.string().max(80).optional().describe('A category name, as in store_summary.'),
+  type: z.string().max(20).optional().describe('Listing type: general, vehicle, electronics, fashion, food, property, service or rental ("" = the category\'s).'),
+  details: z.record(z.string(), z.string().max(300)).optional().describe('Detail fields by name, e.g. { "Mileage": "45,000 km", "Year": "2019" }. Empty text removes one.'),
+  sku: z.string().max(60).optional(),
+  availability: Availability.optional(),
+  location: z.object({
+    state: z.string().max(40).optional().describe('A Malaysian state, e.g. "Selangor".'),
+    town: z.string().max(60).optional(),
+    address: z.string().max(200).optional(),
+    mapUrl: z.string().max(500).optional(),
+  }).optional().describe('Where it is, when not at the store.'),
+  photos: z.array(z.string().max(1000)).max(12).optional().describe('Photo web addresses, in order. Replaces the photos; keep existing ones by giving their addresses from get_listing.'),
+};
+const ownerShape = {
+  featured: z.boolean().optional().describe('Owner only.'),
+  lowestPrice: Price.optional().describe('Owner only: the lowest price you would accept (never shown to buyers).'),
+  privateNote: z.string().max(2000).optional().describe('Owner only: a note only you see.'),
+};
+
+function registerChangeTools(server: McpServer, x: Ctx) {
+  const db = x.env.DB;
+  const canEdit = isOwner(x) || !!perms(x)?.edit;
+  const notAllowed = failure('Your account cannot change listings. Ask the owner of the store.');
+  const ownerOnly = failure('Only the owner of the store can do this.');
+  const who = x.who.member ? x.who.member.name : 'Owner';
+  const log = (tool: string, title: string) => logActivity(db, x.who.member ? 'sales' : 'owner', `assistant_${tool}`, `${title} · ${who} · ${x.who.client}`).run();
+  const announce = (slugs: string[]) => x.later(announceSlugs(x.env, x.s, x.origin, slugs));
+  /** Counts n changes against the day's limit; answers an error result when over it. */
+  const budget = async (n: number) =>
+    (await bump(db, `changes:${x.who.grantId}`, day(), CHANGES_PER_DAY, n)) ? null : failure(`This connection reached its limit of ${CHANGES_PER_DAY} changes today. Try again tomorrow, or use the admin.`);
+  const saveError = (r: { error: string; list?: string[] }) => failure(r.error, r.list);
+  /** A listing this person may change, or why not. */
+  const editable = async (id: number) => {
+    const p = await getProductById(db, id);
+    return p && canSee(x, p) ? p : null;
+  };
+
+  server.registerTool('add_listing', {
+    title: 'Add a listing',
+    description: 'Add a new listing. It starts hidden from the site unless show is true (owner only). Photos come from web addresses.',
+    inputSchema: { ...patchShape, title: z.string().min(1).max(160), show: z.boolean().optional().describe('Owner only: show it on the site at once.'), ...ownerShape },
+  }, async (a) => {
+    if (!canEdit) return notAllowed;
+    const over = await budget(1);
+    if (over) return over;
+    const r = await saveListing(x.env, x.s, x.who.member, null, { ...a, show: a.show ?? (x.who.member ? undefined : false) } as ListingPatch, x.origin);
+    if ('error' in r) return saveError(r);
+    const p = (await getProductById(db, r.id))!;
+    await log('add_listing', p.title);
+    if (p.published) announce([p.slug]);
+    return result({ ...(await listingOut(x, p)), warnings: r.warnings.length ? r.warnings : undefined });
+  });
+
+  server.registerTool('update_listing', {
+    title: 'Change a listing',
+    description: 'Change one listing. Only the fields given change. A new price or availability applies to all its options; use options to change one option.',
+    inputSchema: {
+      id: z.number().int().positive(),
+      ...patchShape,
+      show: z.boolean().optional().describe('Owner only: show (true) or hide (false) it on the site.'),
+      ...ownerShape,
+      options: z.array(z.object({ id: z.number().int(), price: Price.optional(), availability: Availability.optional() })).max(100).optional().describe('Change single options by id (from get_listing).'),
+    },
+  }, async ({ id, ...patch }) => {
+    if (!canEdit) return notAllowed;
+    if (!Object.values(patch).some((v) => v !== undefined)) return failure('Nothing to change: give at least one field.');
+    const p = await editable(id);
+    if (!p) return failure('No listing found with that id.');
+    const over = await budget(1);
+    if (over) return over;
+    const r = await saveListing(x.env, x.s, x.who.member, id, patch as ListingPatch, x.origin);
+    if ('error' in r) return saveError(r);
+    const after = (await getProductById(db, id))!;
+    await log('update_listing', after.title);
+    if (after.published || p.published) announce([after.slug]);
+    return result({ ...(await listingOut(x, after)), warnings: r.warnings.length ? r.warnings : undefined });
+  });
+
+  server.registerTool('set_availability', {
+    title: 'Set availability',
+    description: 'Mark one or more listings (and all their options) in stock, low stock, sold out (out_of_stock) or available to order (preorder).',
+    inputSchema: { ids: z.array(z.number().int().positive()).min(1).max(50), availability: Availability },
+  }, async ({ ids, availability }) => {
+    if (!canEdit) return notAllowed;
+    const over = await budget(ids.length);
+    if (over) return over;
+    const changed: { id: number; title: string }[] = [];
+    const notFound: number[] = [];
+    for (const id of ids) {
+      const p = await editable(id);
+      if (!p) { notFound.push(id); continue; }
+      const r = await saveListing(x.env, x.s, x.who.member, id, { availability }, x.origin);
+      if ('error' in r) return saveError(r);
+      changed.push({ id, title: p.title });
+      await log('set_availability', `${p.title} → ${availability}`);
+    }
+    announce(changed.map((c) => c.id).length ? (await Promise.all(changed.map((c) => getProductById(db, c.id)))).filter((p) => p?.published).map((p) => p!.slug) : []);
+    return result({ availability, changed, notFound: notFound.length ? notFound : undefined });
+  });
+
+  server.registerTool('show_or_hide', {
+    title: 'Show or hide listings',
+    description: 'Show listings on the site (show: true) or hide them (show: false). Owner only.',
+    inputSchema: { ids: z.array(z.number().int().positive()).min(1).max(50), show: z.boolean() },
+  }, async ({ ids, show }) => {
+    if (!isOwner(x)) return ownerOnly;
+    const over = await budget(ids.length);
+    if (over) return over;
+    const changed: { id: number; title: string }[] = [];
+    const notFound: number[] = [];
+    const slugs: string[] = [];
+    for (const id of ids) {
+      const p = await getProductById(db, id);
+      if (!p) { notFound.push(id); continue; }
+      const r = await saveListing(x.env, x.s, null, id, { show }, x.origin);
+      if ('error' in r) return saveError(r);
+      changed.push({ id, title: p.title });
+      slugs.push(p.slug);
+      await log('show_or_hide', `${p.title} → ${show ? 'shown' : 'hidden'}`);
+    }
+    announce(slugs);
+    return result({ shown: show, changed, notFound: notFound.length ? notFound : undefined });
+  });
+
+  server.registerTool('delete_listing', {
+    title: 'Delete a listing',
+    description: 'Delete a listing and its photos for good. This cannot be undone: confirm with the person first. Owner only.',
+    inputSchema: { id: z.number().int().positive() },
+    annotations: { destructiveHint: true, idempotentHint: true },
+  }, async ({ id }) => {
+    if (!isOwner(x)) return ownerOnly;
+    const p = await getProductById(db, id);
+    if (!p) return failure('No listing found with that id.');
+    const over = await budget(1);
+    if (over) return over;
+    const slug = await deleteListing(x.env, id);
+    await log('delete_listing', p.title);
+    if (slug && p.published) announce([slug]);
+    return result({ deleted: { id, title: p.title } });
+  });
 }
 
 /** The full listing as get_listing (and the change tools) answer it. */
@@ -247,7 +402,7 @@ export const mcpHandler = {
     if (!(await bump(env.DB, `calls:${who.grantId}`, minute(), CALLS_PER_MINUTE))) return refuse(429, 'too_many_requests', 'Too many requests this minute. Wait a moment.');
     ctx.waitUntil(touch(env.DB, who.grantId).catch((e) => console.error('assistant last used', e)));
     const origin = env.PUBLIC_HOST ? `https://${env.PUBLIC_HOST}` : new URL(req.url).origin;
-    const server = buildServer(env, s, who, origin);
+    const server = buildServer(env, s, who, origin, (p) => ctx.waitUntil(p.catch((e) => console.error('assistant background', e))));
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return transport.handleRequest(req);

@@ -337,6 +337,75 @@ sections.read = async (browser) => {
   clearCounters();
 };
 
+sections.write = async (browser) => {
+  log('# Change tools');
+  if (!state.owner) { await setFeatures({ assistant: { on: true }, team: { on: true } }); await ensureOwner(browser); state.owner = { access: (await connect(browser, OWNER)).access_token }; }
+  const A = state.owner.access;
+  const names = ((await rpc(A, 'tools/list')).json.result.tools || []);
+  const del = names.find((t) => t.name === 'delete_listing');
+  ok(['add_listing', 'update_listing', 'set_availability', 'show_or_hide', 'delete_listing'].every((n) => names.some((t) => t.name === n)), 'Change tools are listed');
+  ok(del && del.annotations && del.annotations.destructiveHint === true, 'delete_listing is marked destructive, so apps ask first');
+  // Add: a new category is created for the owner; the listing starts hidden.
+  const photo = `${BASE}/icons/icon-192.png`;
+  const add = await tool(A, 'add_listing', { title: 'Myvi 2019', price: 'RM 35,000', category: 'Kereta', availability: 'in_stock', summary: 'One owner', details: { colour: 'Red' }, location: { state: 'Selangor', town: 'Klang' }, photos: [photo] });
+  ok(!add.isError && add.data.id && add.data.shown === false && add.data.price === 35000 && add.data.category === 'Kereta', `add_listing: created hidden at RM 35,000 in a new category (${add.isError ? JSON.stringify(add.data) : ''})`);
+  ok(add.data.photos && add.data.photos.length === 1 && add.data.location && add.data.location.town === 'Klang', 'Photo from a link and location saved');
+  const id = add.data.id;
+  ok(sql("SELECT COUNT(*) AS n FROM categories WHERE name = 'Kereta'")[0].n === 1, 'The category exists');
+  ok(sql(`SELECT action, detail FROM activity WHERE action = 'assistant_add_listing'`).some((r) => /Myvi 2019/.test(r.detail) && /Test AI|Claude/.test(r.detail)), 'The activity log says it came through the AI app');
+  const searchable = await tool(A, 'find_listings', { q: 'myvi' });
+  ok(searchable.data.items.some((i) => i.id === id), 'The new listing is in search at once');
+  // Update only the price: nothing else changes.
+  const before = sql(`SELECT title, summary, description, category_id, availability, attrs, state, town, published FROM products WHERE id = ${id}`)[0];
+  const up = await tool(A, 'update_listing', { id, price: 33000 });
+  const after = sql(`SELECT title, summary, description, category_id, availability, attrs, state, town, published, price_cents FROM products WHERE id = ${id}`)[0];
+  ok(!up.isError && after.price_cents === 3300000 && Object.keys(before).every((k) => before[k] === after[k]), 'update_listing with only a price changes only the price');
+  ok(sql(`SELECT COUNT(*) AS n FROM product_images WHERE product_id = ${id}`)[0].n === 1, 'Photos are kept');
+  const badPrice = await tool(A, 'update_listing', { id, price: 'lots' });
+  ok(badPrice.isError, 'A price that is not a number is refused');
+  // Options: availability and price apply to every option.
+  const vid = state.optionsId || sql('SELECT product_id AS id FROM product_variants LIMIT 1')[0].id;
+  const sa = await tool(A, 'set_availability', { ids: [vid], availability: 'out_of_stock' });
+  ok(!sa.isError && sql(`SELECT COUNT(*) AS n FROM product_variants WHERE product_id = ${vid} AND availability <> 'out_of_stock'`)[0].n === 0 && sql(`SELECT availability FROM products WHERE id = ${vid}`)[0].availability === 'out_of_stock', 'set_availability marks the listing and every option sold');
+  await tool(A, 'update_listing', { id: vid, price: 'RM 120' });
+  ok(sql(`SELECT COUNT(*) AS n FROM product_variants WHERE product_id = ${vid} AND price_cents IS NOT NULL`)[0].n === 0 && sql(`SELECT price_min_cents AS a, price_max_cents AS b FROM products WHERE id = ${vid}`)[0].a === 12000, 'A new price applies to every option');
+  // Show, then delete.
+  const sh = await tool(A, 'show_or_hide', { ids: [id], show: true });
+  ok(!sh.isError && sql(`SELECT published FROM products WHERE id = ${id}`)[0].published === 1, 'show_or_hide shows it');
+  const key = sql(`SELECT key FROM product_images WHERE product_id = ${id}`)[0].key;
+  const d = await tool(A, 'delete_listing', { id });
+  ok(!d.isError && sql(`SELECT COUNT(*) AS n FROM products WHERE id = ${id}`)[0].n === 0, 'delete_listing deletes it');
+  ok((await fetch(`${BASE}/media/${key}`)).status === 404, 'and its photo');
+  // A salesperson with "edit".
+  let ali = state.ali;
+  let S = state.aliAccess;
+  if (!S) {
+    ali = makeSales('Ali Rahman', 'ali@example.com', 'ali-password-123', { hidden: false, lowest: false, notes: false, leads: 'own', edit: true, assistant: true });
+    S = (await connect(browser, ali, 'Ali AI')).access_token;
+  }
+  const sadd = await tool(S, 'add_listing', { title: 'Axia 2020', price: 25000, category: 'Kereta', show: true });
+  ok(sadd.isError, 'A salesperson cannot show a listing they add');
+  const sadd2 = await tool(S, 'add_listing', { title: 'Axia 2020', price: 25000, category: 'Kereta' });
+  ok(!sadd2.isError && sadd2.data.shown === false, 'A salesperson\'s new listing stays hidden');
+  ok(sql(`SELECT added_by FROM products WHERE id = ${sadd2.data.id}`)[0].added_by === ali.memberId, '…and is theirs');
+  const snew = await tool(S, 'add_listing', { title: 'Bezza', price: 30000, category: 'Motorsikal' });
+  ok(snew.isError && /Kereta/.test(JSON.stringify(snew.data)), 'A salesperson cannot make a new category; the list is given');
+  ok((await tool(S, 'show_or_hide', { ids: [sadd2.data.id], show: true })).isError, 'show_or_hide is refused for salespeople');
+  ok((await tool(S, 'delete_listing', { id: sadd2.data.id })).isError, 'delete_listing is refused for salespeople');
+  ok((await tool(S, 'update_listing', { id: state.hiddenId || 1, price: 1 })).isError || !state.hiddenId, 'A salesperson cannot change a listing hidden from them');
+  ok((await tool(S, 'update_listing', { id: sadd2.data.id, lowestPrice: 1 })).isError, 'nor set owner-only fields');
+  // A salesperson without "edit" cannot change anything.
+  sql(`UPDATE team_members SET perms = json_set(perms, '$.edit', json('false')) WHERE id = ${ali.memberId}`);
+  ok((await tool(S, 'set_availability', { ids: [sadd2.data.id], availability: 'low_stock' })).isError, 'Without "edit", changes are refused');
+  sql(`UPDATE team_members SET perms = json_set(perms, '$.edit', json('true')) WHERE id = ${ali.memberId}`);
+  // 500 changes a day per connection.
+  const gid = sql(`SELECT id FROM assistant_grants WHERE client_name = 'Ali AI'`)[0].id;
+  sql(`INSERT OR REPLACE INTO assistant_counts (key, window, n) VALUES ('changes:${gid}', date('now'), 500)`);
+  const over = await tool(S, 'set_availability', { ids: [sadd2.data.id], availability: 'low_stock' });
+  ok(over.isError && /500/.test(JSON.stringify(over.data)), 'The 501st change in a day is refused');
+  clearCounters();
+};
+
 (async () => {
   const only = process.argv.slice(2);
   const names = Object.keys(sections).filter((n) => !only.length || only.includes(n));

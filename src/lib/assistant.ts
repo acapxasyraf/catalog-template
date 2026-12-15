@@ -59,12 +59,12 @@ export function oauthApi(env: Env): OAuthHelpers | null {
  * Adds one to a counter and says whether it is still within the limit. A counter is a key (what is
  * counted, e.g. "register" or "calls:<grant>") and a window (e.g. the day "2026-12-15" or the minute).
  */
-export async function bump(db: D1Database, key: string, window: string, limit: number): Promise<boolean> {
+export async function bump(db: D1Database, key: string, window: string, limit: number, by = 1): Promise<boolean> {
   const row = await db
-    .prepare('INSERT INTO assistant_counts (key, window, n) VALUES (?, ?, 1) ON CONFLICT(key, window) DO UPDATE SET n = n + 1 RETURNING n')
-    .bind(key, window)
+    .prepare('INSERT INTO assistant_counts (key, window, n) VALUES (?, ?, ?) ON CONFLICT(key, window) DO UPDATE SET n = n + excluded.n RETURNING n')
+    .bind(key, window, by)
     .first<{ n: number }>();
-  return (row?.n ?? 1) <= limit;
+  return (row?.n ?? by) <= limit;
 }
 
 /** The current count without adding to it. */

@@ -406,6 +406,47 @@ sections.write = async (browser) => {
   clearCounters();
 };
 
+sections.activity = async (browser) => {
+  log('# Recent activity');
+  if (!state.owner) { await setFeatures({ assistant: { on: true }, team: { on: true } }); await ensureOwner(browser); state.owner = { access: (await connect(browser, OWNER)).access_token }; }
+  const A = state.owner.access;
+  let ali = state.ali;
+  let S = state.aliAccess;
+  if (!S) {
+    ali = makeSales('Ali Rahman', 'ali@example.com', 'ali-password-123', { hidden: false, lowest: false, notes: false, leads: 'own', edit: true, assistant: true });
+    S = (await connect(browser, ali, 'Ali AI')).access_token;
+  }
+  sql(`UPDATE team_members SET perms = json_set(perms, '$.leads', 'own', '$.hidden', json('false')) WHERE id = ${ali.memberId}`);
+  // Known numbers: three shown listings; views over 10 days; enquiries for two of them.
+  const ids = sql('SELECT id FROM products WHERE published = 1 ORDER BY id LIMIT 3').map((r) => r.id);
+  const [p1, p2, p3] = ids;
+  sql('DELETE FROM product_views; DELETE FROM enquiries;');
+  sql(`INSERT INTO product_views (product_id, day, views) VALUES
+    (${p1}, date('now'), 10), (${p1}, date('now', '-2 days'), 5), (${p1}, date('now', '-9 days'), 100),
+    (${p2}, date('now', '-1 days'), 8), (${p3}, date('now', '-3 days'), 3)`);
+  sql(`INSERT INTO enquiries (product_id, method, visitor, created_at, team_member_id, team_member_name) VALUES
+    (${p2}, 'whatsapp', 'a', datetime('now', '-1 hours'), ${ali.memberId}, 'Ali Rahman'),
+    (${p2}, 'call', 'b', datetime('now', '-2 days'), NULL, ''),
+    (${p1}, 'whatsapp', 'c', datetime('now', '-3 days'), NULL, ''),
+    (${p1}, 'sms', 'd', datetime('now', '-8 days'), NULL, '')`);
+  const r = await tool(A, 'recent_activity', { days: 7 });
+  ok(!r.isError && r.data.days === 7 && r.data.totals.views === 26 && r.data.totals.enquiries === 3, `Totals for 7 days (got ${r.data && JSON.stringify(r.data.totals)})`);
+  ok(r.data.mostViewed.map((x) => x.id).join() === [p1, p2, p3].join() && r.data.mostViewed[0].views === 15, 'Most viewed, in order');
+  ok(r.data.mostAsked[0].id === p2 && r.data.mostAsked[0].enquiries === 2 && r.data.mostAsked[1].id === p1, 'Most asked about, in order');
+  ok(r.data.viewedNeverAsked.length === 1 && r.data.viewedNeverAsked[0].id === p3, 'Viewed but never asked about');
+  ok(r.data.latestEnquiries.length === 3 && r.data.latestEnquiries[0].listing.id === p2 && r.data.latestEnquiries[0].salesperson === 'Ali Rahman' && Date.parse(r.data.latestEnquiries[0].at) > Date.parse(r.data.latestEnquiries[1].at), 'Latest enquiries, newest first, with the salesperson');
+  const wide = await tool(A, 'recent_activity', { days: 400 });
+  ok(!wide.isError && wide.data.days === 90 && wide.data.totals.views === 126, 'days above 90 is read as 90');
+  const def = await tool(A, 'recent_activity', {});
+  ok(!def.isError && def.data.days === 7, 'Without days: the last 7');
+  const own = await tool(S, 'recent_activity', { days: 7 });
+  ok(!own.isError && own.data.totals.enquiries === 1 && own.data.latestEnquiries.length === 1 && own.data.latestEnquiries[0].salesperson === 'Ali Rahman', 'A salesperson with leads "own" sees only their enquiries');
+  sql(`UPDATE team_members SET perms = json_set(perms, '$.leads', 'none') WHERE id = ${ali.memberId}`);
+  const none = await tool(S, 'recent_activity', { days: 7 });
+  ok(!none.isError && none.data.totals.enquiries === undefined && none.data.latestEnquiries === undefined && none.data.totals.views === 26, 'With leads "none": views only, no enquiries');
+  sql(`UPDATE team_members SET perms = json_set(perms, '$.leads', 'own') WHERE id = ${ali.memberId}`);
+};
+
 (async () => {
   const only = process.argv.slice(2);
   const names = Object.keys(sections).filter((n) => !only.length || only.includes(n));

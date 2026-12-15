@@ -197,8 +197,56 @@ export function buildServer(env: Env, s: Settings, who: Person, origin: string, 
     return result(await listingOut(x, p));
   });
 
+  server.registerTool('recent_activity', {
+    title: 'Recent views and enquiries',
+    description: 'What buyers looked at and asked about over the last N days (1 to 90, default 7): totals, most viewed, most asked about, listings viewed but never asked about, and the latest enquiries.',
+    inputSchema: { days: z.number().int().optional().describe('How many days back, 1 to 90. Default 7.') },
+    annotations: { readOnlyHint: true },
+  }, async (a) => result(await recentActivity(x, a.days)));
+
   registerChangeTools(server, x);
   return server;
+}
+
+/** Views and enquiries for recent_activity. Salespeople: listings they can see, and leads per their permission. */
+export async function recentActivity(x: Ctx, asked: number | undefined) {
+  const db = x.env.DB;
+  const days = Math.min(90, Math.max(1, Math.floor(Number(asked) || 7)));
+  const m = x.who.member;
+  const leads = m ? m.perms.leads : 'all';
+  const since = `-${days - 1} days`;
+  const vis = !m || m.perms.hidden ? '' : ` AND (p.published = 1 OR p.added_by = ${Number(m.id)})`;
+  const mine = leads === 'own' ? ` AND e.team_member_id = ${Number(m?.id ?? 0)}` : '';
+  const enq = `e.created_at >= datetime('now', '-${days} days')`;
+  const [views, viewed, never] = await db.batch([
+    db.prepare(`SELECT COALESCE(SUM(v.views), 0) AS n FROM product_views v JOIN products p ON p.id = v.product_id WHERE v.day >= date('now', ?)${vis}`).bind(since),
+    db.prepare(`SELECT p.id, p.title, p.slug, SUM(v.views) AS views FROM product_views v JOIN products p ON p.id = v.product_id WHERE v.day >= date('now', ?)${vis} GROUP BY p.id ORDER BY views DESC, p.id LIMIT 10`).bind(since),
+    db.prepare(`SELECT p.id, p.title, p.slug, SUM(v.views) AS views FROM product_views v JOIN products p ON p.id = v.product_id WHERE v.day >= date('now', ?)${vis}
+      AND NOT EXISTS (SELECT 1 FROM enquiries e WHERE e.product_id = p.id AND ${enq}) GROUP BY p.id ORDER BY views DESC, p.id LIMIT 10`).bind(since),
+  ]);
+  const item = (r: { id: number; title: string; slug: string }) => ({ id: r.id, title: r.title, url: siteUrl(x, r.slug), adminUrl: adminUrl(x, r.id) });
+  const out: Record<string, unknown> = {
+    days,
+    totals: { views: (views.results[0] as { n: number }).n } as Record<string, number>,
+    mostViewed: (viewed.results as { id: number; title: string; slug: string; views: number }[]).map((r) => ({ ...item(r), views: r.views })),
+    viewedNeverAsked: (never.results as { id: number; title: string; slug: string; views: number }[]).map((r) => ({ ...item(r), views: r.views })),
+  };
+  if (leads !== 'none') {
+    const [count, asked, latest] = await db.batch([
+      db.prepare(`SELECT COUNT(*) AS n FROM enquiries e WHERE ${enq}${mine}`),
+      db.prepare(`SELECT p.id, p.title, p.slug, COUNT(*) AS enquiries FROM enquiries e JOIN products p ON p.id = e.product_id WHERE ${enq}${mine}${vis} GROUP BY p.id ORDER BY enquiries DESC, MAX(e.created_at) DESC LIMIT 10`),
+      db.prepare(`SELECT e.created_at AS at, e.method, e.team_member_name AS salesperson, p.id, p.title, p.slug FROM enquiries e LEFT JOIN products p ON p.id = e.product_id WHERE ${enq}${mine} ORDER BY e.created_at DESC, e.id DESC LIMIT 10`),
+    ]);
+    (out.totals as Record<string, number>).enquiries = (count.results[0] as { n: number }).n;
+    out.mostAsked = (asked.results as { id: number; title: string; slug: string; enquiries: number }[]).map((r) => ({ ...item(r), enquiries: r.enquiries }));
+    out.latestEnquiries = (latest.results as { at: string; method: string; salesperson: string; id: number | null; title: string | null; slug: string | null }[]).map((r) => ({
+      at: r.at.includes('T') ? r.at : `${r.at.replace(' ', 'T')}Z`,
+      method: r.method,
+      listing: r.id ? item({ id: r.id, title: r.title ?? '', slug: r.slug ?? '' }) : null,
+      salesperson: r.salesperson || undefined,
+    }));
+  }
+  return out;
 }
 
 /* ---------------- Change tools ---------------- */

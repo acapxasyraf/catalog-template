@@ -2,14 +2,12 @@ import { Hono } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import { REP_COOKIE, REP_DAYS, activeRep } from './lib/team';
 import { isLang, splitLangPrefix, tr } from './lib/i18n';
-import { refreshUsage } from './lib/usage';
 import { getSettings } from './lib/settings';
-import { ensureListingsCurrent } from './lib/listings';
 import type { AppEnv } from './lib/types';
 import { admin } from './routes/admin';
 import { api } from './routes/api';
 import { hub } from './routes/hub';
-import { pruneLogs } from './lib/activity';
+import { runDaily } from './lib/daily';
 import { countView, shouldCount } from './lib/visits';
 import { site } from './routes/site';
 import { MessagePage } from './views/site/about';
@@ -112,10 +110,9 @@ function withLanguage(req: Request): Request {
 export default {
   fetch: (req: Request, env: AppEnv['Bindings'], ctx: ExecutionContext) => app.fetch(withLanguage(req), env, ctx),
   // Daily free-tier check and clean-up of old visit and activity rows (see "triggers" in wrangler.jsonc).
+  // Stores the hub hosts have no cron of their own: the hub calls POST /api/hub/daily instead.
   scheduled: (_event: ScheduledController, env: AppEnv['Bindings'], ctx: ExecutionContext) => {
-    ctx.waitUntil(refreshUsage(env));
-    ctx.waitUntil(pruneLogs(env.DB).catch((e) => console.error('clean-up failed', e)));
-    ctx.waitUntil(getSettings(env.DB).then((s) => ensureListingsCurrent(env.DB, s)).catch((e) => console.error('listing update failed', e)));
+    ctx.waitUntil(runDaily(env));
   },
 };
 

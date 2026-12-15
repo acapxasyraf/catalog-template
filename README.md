@@ -250,6 +250,12 @@ With both set, `scripts/deploy.mjs` creates a key for the store on every deploy,
 key (HMAC-SHA256, refused after five minutes; `src/lib/hub-sign.ts`), at `/api/hub/status`,
 `/api/hub/login-link`, `/api/hub/reset-link` and `/api/hub/features`. Without `HUB_SECRET` those addresses answer 404.
 
+Stores the hub creates itself (self-serve) also use `/api/hub/owner`, which sets up the owner (no
+password yet), the store's name, language and WhatsApp, and starter categories, a look and item words
+for its type of listings (`src/lib/starters.ts`), and answers a one-time link for the owner to set
+their password; and `/api/hub/daily`, which runs the daily jobs those stores have no cron for
+(`src/lib/daily.ts`).
+
 What the owner sees and controls:
 - **Forgot password?** on the login page sends a request to the hub. The person who looks after
   the store sends back a one-time link, valid for a day, by WhatsApp or email.

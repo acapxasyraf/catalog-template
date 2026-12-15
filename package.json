@@ -1,6 +1,6 @@
 {
   "name": "catalog-app",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "description": "Product catalog PWA template for Cloudflare Workers, D1 and R2",
   "scripts": {
     "dev": "wrangler dev",

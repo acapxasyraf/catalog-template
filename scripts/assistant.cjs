@@ -233,6 +233,110 @@ sections.oauth = async (browser) => {
   clearCounters();
 };
 
+/** Runs SQL on the local store database; answers the rows of the last statement. */
+function sql(command) {
+  const { execFileSync } = require('child_process');
+  const out = execFileSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--local', '--json', '--command', command], { cwd: __dirname + '/..', stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+  const res = JSON.parse(out);
+  return res[res.length - 1].results;
+}
+const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+
+/** A salesperson with a password and the given permissions (team feature must be on). */
+function makeSales(name, email, password, perms) {
+  const salt = crypto.randomBytes(16);
+  const hash = `pbkdf2$100000$${salt.toString('base64')}$${crypto.pbkdf2Sync(password, salt, 100000, 32, 'sha256').toString('base64')}`;
+  const code = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  sql(`INSERT INTO admin_users (email, password_hash, role, guide_done_at) VALUES (${q(email)}, ${q(hash)}, 'sales', '2026-01-01T00:00:00Z')`);
+  const uid = sql(`SELECT id FROM admin_users WHERE email = ${q(email)}`)[0].id;
+  sql(`INSERT INTO team_members (user_id, name, email, code, active, perms) VALUES (${uid}, ${q(name)}, ${q(email)}, ${q(code)}, 1, ${q(JSON.stringify(perms))})`);
+  const mid = sql(`SELECT id FROM team_members WHERE user_id = ${uid}`)[0].id;
+  return { email, password, userId: uid, memberId: mid, name };
+}
+
+sections.read = async (browser) => {
+  log('# Read tools');
+  if (!state.owner) { await setFeatures({ assistant: { on: true } }); await ensureOwner(browser); state.owner = { access: (await connect(browser, OWNER)).access_token }; }
+  const A = state.owner.access;
+  const list = await rpc(A, 'tools/list');
+  const names = (list.json.result.tools || []).map((t) => t.name);
+  ok(['store_summary', 'find_listings', 'get_listing'].every((n) => names.includes(n)), `Read tools are listed (${names.join(', ')})`);
+  const sum = await tool(A, 'store_summary');
+  ok(!sum.isError && sum.data.name === 'Teak & Tide' && sum.data.listings.total > 100 && sum.data.categories.some((c) => c.name === 'Ceramics'), 'store_summary: name, counts and categories');
+  const found = await tool(A, 'find_listings', { q: 'vase' });
+  ok(!found.isError && found.data.total > 0 && found.data.items.every((i) => /vase|jug/i.test(i.title + i.category)) && found.data.items.length <= 20, `find_listings finds vases (${found.data && found.data.total})`);
+  const it = found.data.items[0];
+  ok(/^https?:\/\//.test(it.url) && /\/admin\/products\/\d+$/.test(it.adminUrl), 'Results link to the listing and its admin page');
+  const cat = await tool(A, 'find_listings', { category: 'lighting', maxPrice: 'RM 500' });
+  ok(!cat.isError && cat.data.items.length > 0 && cat.data.items.every((i) => i.category === 'Lighting' && i.price <= 500), 'Category by name and a price limit in "RM" both work');
+  const badCat = await tool(A, 'find_listings', { category: 'Spaceships' });
+  ok(badCat.isError && /Ceramics/.test(JSON.stringify(badCat.data)), 'An unknown category is refused with the list of categories');
+  // A listing with options, a lowest price and a private note, and some views and enquiries.
+  const p = sql("SELECT p.id, p.slug FROM products p WHERE EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.id) AND p.published = 1 ORDER BY p.id LIMIT 1")[0];
+  sql(`UPDATE products SET lowest_cents = 9900, private_note = 'Supplier owes us two' WHERE id = ${p.id}`);
+  sql(`INSERT OR REPLACE INTO product_views (product_id, day, views) VALUES (${p.id}, date('now'), 7), (${p.id}, date('now', '-3 days'), 5), (${p.id}, date('now', '-40 days'), 99)`);
+  sql(`INSERT INTO enquiries (product_id, method, visitor) VALUES (${p.id}, 'whatsapp', 'v1'), (${p.id}, 'call', 'v2')`);
+  const g = await tool(A, 'get_listing', { id: p.id });
+  ok(!g.isError && g.data.id === p.id && Array.isArray(g.data.options) && g.data.options.length > 0 && 'price' in g.data.options[0], 'get_listing: options with their own prices');
+  ok(g.data.views30 === 12 && g.data.enquiries30 === 2, `get_listing: views and enquiries for 30 days (got ${g.data.views30}, ${g.data.enquiries30})`);
+  ok(g.data.lowestPrice === 99 && g.data.privateNote === 'Supplier owes us two', 'The owner sees the lowest price and private note');
+  ok('location' in g.data && g.data.location === null && Array.isArray(g.data.photos) && g.data.photos.length > 0, 'Photos are included; no location when neither the listing nor the store has one');
+  sql(`UPDATE products SET state = 'sgr', town = 'Shah Alam' WHERE id = ${p.id}`);
+  const gl = await tool(A, 'get_listing', { id: p.id });
+  ok(gl.data.location && gl.data.location.state === 'Selangor' && gl.data.location.town === 'Shah Alam' && gl.data.location.fromStore === false, 'A listing\'s own place is included');
+  const inTown = await tool(A, 'find_listings', { state: 'Selangor', town: 'shah alam' });
+  ok(inTown.data.items.length === 1 && inTown.data.items[0].id === p.id, 'find_listings by state name and town');
+  const bySlug = await tool(A, 'get_listing', { slug: p.slug });
+  ok(!bySlug.isError && bySlug.data.id === p.id, 'get_listing by slug');
+  const none = await tool(A, 'get_listing', { id: 999999 });
+  ok(none.isError, 'An unknown listing is an error result');
+  // A hidden listing.
+  const hidden = sql("SELECT id, title FROM products WHERE published = 1 ORDER BY id DESC LIMIT 1")[0];
+  sql(`UPDATE products SET published = 0 WHERE id = ${hidden.id}`);
+  state.hiddenId = hidden.id;
+  state.optionsId = p.id;
+  const ownerHidden = await tool(A, 'find_listings', { shown: false });
+  ok(ownerHidden.data.items.some((i) => i.id === hidden.id && i.shown === false), 'The owner finds hidden listings (shown: false)');
+  // A salesperson without "hidden", "lowest" or "notes".
+  await setFeatures({ assistant: { on: true }, team: { on: true } });
+  const ali = makeSales('Ali Rahman', 'ali@example.com', 'ali-password-123', { hidden: false, lowest: false, notes: false, leads: 'own', edit: true, assistant: true });
+  state.ali = ali;
+  const at = await connect(browser, ali, 'Ali AI');
+  ok(at.access_token, 'A salesperson the owner allows can connect');
+  state.aliAccess = at.access_token;
+  const af = await tool(at.access_token, 'find_listings', { q: hidden.title.split(' ').slice(-1)[0] });
+  ok(!af.isError && !af.data.items.some((i) => i.id === hidden.id), 'A salesperson without "hidden" does not find a hidden listing');
+  const ag = await tool(at.access_token, 'get_listing', { id: hidden.id });
+  ok(ag.isError, 'and cannot open it');
+  const ap = await tool(at.access_token, 'get_listing', { id: p.id });
+  ok(!ap.isError && !('lowestPrice' in ap.data) && !('privateNote' in ap.data), 'A salesperson without "lowest"/"notes" gets neither');
+  ok(/\/admin\/products\/\d+$/.test(ap.data.adminUrl), 'With "edit", the admin link is the listing form');
+  // A salesperson the owner has not allowed: the approval page refuses.
+  const siti = makeSales('Siti Aminah', 'siti@example.com', 'siti-password-123', { hidden: true, lowest: false, notes: false, leads: 'own', edit: false, assistant: false });
+  const sctx = await browser.newContext();
+  const sc = await consent(sctx, (await register('Siti AI')).json, newPkce(), siti);
+  ok(!sc.callback && /ask the owner/i.test(await sc.page.textContent('main')), 'A salesperson without the AI permission is asked to ask the owner');
+  await sctx.close();
+  // Ending a connection, a grant the store does not know, a changed person.
+  const extra = await connect(browser, OWNER, 'Spare');
+  ok((await tool(extra.access_token, 'store_summary')).status === 200, 'A second connection works');
+  sql(`UPDATE assistant_grants SET revoked_at = datetime('now') WHERE client_name = 'Spare'`);
+  ok((await tool(extra.access_token, 'store_summary')).status === 401, 'Once ended (revoked in the store), its token is refused (401)');
+  const extra2 = await connect(browser, OWNER, 'Spare 2');
+  sql(`DELETE FROM assistant_grants WHERE client_name = 'Spare 2'`);
+  ok((await tool(extra2.access_token, 'store_summary')).status === 401, 'A token for a connection the store does not list is refused');
+  sql(`UPDATE team_members SET perms = json_set(perms, '$.assistant', json('false')) WHERE id = ${ali.memberId}`);
+  ok((await tool(at.access_token, 'store_summary')).status === 401, 'A salesperson whose AI permission was taken away is refused');
+  sql(`UPDATE team_members SET perms = json_set(perms, '$.assistant', json('true')) WHERE id = ${ali.memberId}`);
+  await setFeatures({ assistant: { on: true }, team: { on: false } });
+  ok((await tool(at.access_token, 'store_summary')).status === 401, 'Salespeople are refused while the Sales team is off');
+  await setFeatures({ assistant: { on: true }, team: { on: true } });
+  ok((await tool(at.access_token, 'store_summary')).status === 200, '…and work again when it is back on (grant not revoked)');
+  const lu = sql(`SELECT last_used_at FROM assistant_grants WHERE client_name = 'Ali AI'`)[0];
+  ok(lu && lu.last_used_at, '"Last used" is recorded');
+  clearCounters();
+};
+
 (async () => {
   const only = process.argv.slice(2);
   const names = Object.keys(sections).filter((n) => !only.length || only.includes(n));

@@ -409,6 +409,15 @@ store; tool calls to 60 a minute and changes to 500 a day per connection; "last 
 most hourly. Counters and connections live in D1 (`assistant_grants`, `assistant_counts`, migration
 `0010`). The hub's status shows connections and calls in the last 7 days.
 
+## Plans (self-serve stores)
+
+Stores the hub creates by sign-up have a plan, set by the hub (`POST /api/hub/plan`, signed like the
+other hub calls; settings key `plan`): `trial` with its end date, `active`, or `managed` (no
+billing: every store deployed by hand, and the default). While a store is on its trial, the owner's
+admin shows “N days left in your free trial” (“Last day…” at the end); salespeople do not see it.
+In this version nothing is locked when a trial ends; billing (choosing a plan, paying, locking) is
+the next part. The hub's status shows the plan (`plan` in `/api/hub/status`).
+
 ## Listing location
 
 Each listing can say where it is: a **state** (Malaysia's 13 states and 3 federal territories, with

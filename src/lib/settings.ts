@@ -1,4 +1,5 @@
-import type { Settings } from './types';
+import type { PlanState, Settings } from './types';
+import { PLAN_STATES } from './types';
 import { DEFAULT_SETTINGS } from './types';
 import { WORDING_PRESETS, presetForEnglish } from './wording';
 import { normalizeAppearance } from './appearance';
@@ -12,6 +13,27 @@ export async function saveFeatures(db: D1Database, f: Features) {
   await db
     .prepare("INSERT INTO settings (key, value) VALUES ('features', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .bind(JSON.stringify(f))
+    .run();
+}
+
+/** A plan state from the hub, or null when it is not one (template 1.13). */
+export function normalizePlan(v: unknown): PlanState | null {
+  const x = (v ?? {}) as Record<string, unknown>;
+  if (!(PLAN_STATES as readonly string[]).includes(String(x.state))) return null;
+  const date = (d: unknown) => (typeof d === 'string' && !Number.isNaN(Date.parse(d)) ? new Date(d).toISOString().replace(/\.\d+Z$/, 'Z') : null);
+  return {
+    state: x.state as PlanState['state'],
+    plan: x.plan === 'basic' || x.plan === 'pro' ? x.plan : null,
+    trialEnds: x.state === 'trial' ? date(x.trialEnds) : null,
+    paidUntil: date(x.paidUntil),
+  };
+}
+
+/** Only the hub writes this (POST /api/hub/plan). */
+export async function savePlan(db: D1Database, p: PlanState) {
+  await db
+    .prepare("INSERT INTO settings (key, value) VALUES ('plan', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(JSON.stringify(p))
     .run();
 }
 
@@ -30,11 +52,12 @@ const json = (v: string | undefined): unknown => {
 const LEGACY_WORDING: Partial<Settings> = WORDING_PRESETS.find((p) => p.id === 'products')!.wording;
 
 export async function getSettings(db: D1Database): Promise<Settings> {
-  const { results } = await db.prepare("SELECT key, value FROM settings WHERE key IN ('store', 'features', 'reviews')").all<{ key: string; value: string }>();
+  const { results } = await db.prepare("SELECT key, value FROM settings WHERE key IN ('store', 'features', 'reviews', 'plan')").all<{ key: string; value: string }>();
+  const plan = normalizePlan(json(results.find((r) => r.key === 'plan')?.value)) ?? structuredClone(DEFAULT_SETTINGS.plan);
   const row = results.find((r) => r.key === 'store');
   const features = json(results.find((r) => r.key === 'features')?.value);
   const reviews = normalizeReviewSettings(json(results.find((r) => r.key === 'reviews')?.value));
-  if (!row) return { ...structuredClone(DEFAULT_SETTINGS), features: normalizeFeatures(features), reviews };
+  if (!row) return { ...structuredClone(DEFAULT_SETTINGS), features: normalizeFeatures(features), reviews, plan };
   let stored: Partial<Settings> = {};
   try { stored = JSON.parse(row.value); } catch { /* fall back to defaults */ }
   // Stores saved before item wording existed (template 1.1 and older) said "products": keep that.
@@ -63,13 +86,14 @@ export async function getSettings(db: D1Database): Promise<Settings> {
     texts: { en: { ...(stored.texts?.en ?? {}) }, ms: { ...(stored.texts?.ms ?? {}) } },
     features: normalizeFeatures(features),
     reviews,
+    plan,
     ui: undefined,
     admin: undefined,
   };
 }
 
 export async function saveSettings(db: D1Database, s: Settings) {
-  const { ui: _ui, admin: _admin, features: _features, reviews: _reviews, ...stored } = s;
+  const { ui: _ui, admin: _admin, features: _features, reviews: _reviews, plan: _plan, ...stored } = s;
   await db
     .prepare("INSERT INTO settings (key, value) VALUES ('store', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .bind(JSON.stringify(stored))

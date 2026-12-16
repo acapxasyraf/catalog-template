@@ -1092,5 +1092,8 @@
  "Shown or hidden via AI assistant": "Dipapar atau disembunyikan melalui pembantu AI",
  "Deleted via AI assistant": "Dipadam melalui pembantu AI",
  "The AI assistant is switched on for your store, but the store was deployed without its sign-in storage (a Cloudflare KV namespace), so AI apps cannot connect yet.": "Pembantu AI telah dihidupkan untuk kedai anda, tetapi kedai dipasang tanpa storan log masuknya (ruang nama KV Cloudflare), jadi aplikasi AI belum boleh menyambung.",
- "Deploy the store again with npm run deploy: it creates the storage (named after the store, ending in -oauth). If your store is looked after for you, ask that person.": "Pasang semula kedai dengan npm run deploy: ia mencipta storan itu (dinamakan sempena kedai, berakhir dengan -oauth). Jika kedai anda diuruskan oleh orang lain, minta bantuan orang itu."
+ "Deploy the store again with npm run deploy: it creates the storage (named after the store, ending in -oauth). If your store is looked after for you, ask that person.": "Pasang semula kedai dengan npm run deploy: ia mencipta storan itu (dinamakan sempena kedai, berakhir dengan -oauth). Jika kedai anda diuruskan oleh orang lain, minta bantuan orang itu.",
+ "{n} days left in your free trial": "{n} hari lagi dalam percubaan percuma anda",
+ "Last day of your free trial": "Hari terakhir percubaan percuma anda",
+ "Your free trial has ended": "Percubaan percuma anda telah tamat"
 }

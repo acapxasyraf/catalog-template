@@ -13,7 +13,7 @@ import { FEATURE_KEYS, normalizeFeatures } from '../lib/team';
 import { assistantStatus, revokeGrants } from '../lib/assistant';
 import { reviewStats } from '../lib/reviews';
 import { getSettings, saveSettings } from '../lib/settings';
-import { saveFeatures } from '../lib/settings';
+import { normalizePlan, saveFeatures, savePlan } from '../lib/settings';
 import { KIND_IDS, type KindId } from '../lib/kinds';
 import { PRESETS, normalizeAppearance } from '../lib/appearance';
 import { STARTERS } from '../lib/starters';
@@ -84,6 +84,7 @@ hub.get('/status', async (c) => {
     supportAccess: s.supportAccess,
     // Template 1.8: what the hub switched on, as this store applied it, and the size of the sales team.
     features: s.features,
+    plan: s.plan,
     team: extra[3].results[0] as { members: number; active: number },
     // Template 1.9: reviews received (never their text or private notes).
     reviews: await reviewStats(db),
@@ -103,6 +104,20 @@ async function firstAdmin(db: D1Database, email = '') {
     (await db.prepare("SELECT id, email FROM admin_users WHERE role = 'owner' ORDER BY id LIMIT 1").first<{ id: number; email: string }>())
   );
 }
+
+/** The hub sets the store's plan (template 1.13, self-serve): trial with its end, active, or managed. */
+hub.post('/plan', async (c) => {
+  const db = c.env.DB;
+  const body = (await c.req.json().catch(() => ({}))) as { by?: unknown } & Record<string, unknown>;
+  const plan = normalizePlan(body);
+  if (!plan) return c.json({ error: 'bad_plan' }, 400);
+  const before = c.get('settings').plan;
+  await savePlan(db, plan);
+  if (JSON.stringify(before) !== JSON.stringify(plan)) {
+    await logActivity(db, 'support', 'plan_changed', `${plan.state}${plan.plan ? ` · ${plan.plan}` : ''}${plan.trialEnds ? ` · ${plan.trialEnds.slice(0, 10)}` : ''}`).run();
+  }
+  return c.json({ plan });
+});
 
 /** The hub switches features on and off for this store (template 1.8). Answers what was applied. */
 hub.post('/features', async (c) => {

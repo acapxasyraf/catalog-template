@@ -26,6 +26,10 @@ export type Env = {
   OAUTH_PROVIDER?: import('@cloudflare/workers-oauth-provider').OAuthHelpers;
 };
 
+/** A hosted store's plan (template 1.13). "managed": looked after by hand, no billing (stores before self-serve). */
+export type PlanState = { state: 'managed' | 'trial' | 'active'; plan: 'basic' | 'pro' | null; trialEnds: string | null; paidUntil: string | null };
+export const PLAN_STATES = ['managed', 'trial', 'active'] as const;
+
 export type ContactMethod = 'whatsapp' | 'call' | 'sms' | 'email';
 
 export type Settings = {
@@ -89,6 +93,8 @@ export type Settings = {
   features: Features;
   /** The owner's choices for reviews (template 1.9). Saved separately, on the Reviews page. */
   reviews: ReviewSettings;
+  /** The store's plan, as the hub set it (template 1.13, self-serve). Saved separately, only by the hub. */
+  plan: PlanState;
   /** Per-request language context. Never saved. */
   ui?: Ui;
   /** Admin pages only: latest free-tier check and new-enquiry count. Never saved. */
@@ -173,6 +179,7 @@ export const DEFAULT_SETTINGS: Settings = {
   usageGuard: true,
   supportAccess: true,
   features: { team: { on: false, max: null }, reviews: { on: false, max: null }, assistant: { on: false, max: null } },
+  plan: { state: 'managed', plan: null, trialEnds: null, paidUntil: null },
   reviews: { show: true, auto: false, average: true, open: false },
   appearance: DEFAULT_APPEARANCE,
   defaultKind: 'general',

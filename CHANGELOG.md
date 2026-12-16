@@ -2,6 +2,14 @@
 
 Template releases. Stores see their version on the admin Account page.
 
+## 1.13.0
+
+- Plans (self-serve part 2): the hub sets a store's plan with a signed call (`POST /api/hub/plan`:
+  `managed`, `trial` with its end date, or `active`), and the status reports it back. Stores you run
+  yourself stay `managed` and see nothing new.
+- On a trial, the owner sees “N days left in your free trial” on every admin page (English and
+  Malay); salespeople do not. Nothing is locked by it yet: that arrives with billing.
+
 ## 1.12.0
 
 - AI assistant: owners (and salespeople they allow) connect Claude, ChatGPT or another AI app to the

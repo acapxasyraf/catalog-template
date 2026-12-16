@@ -114,6 +114,7 @@ export function AdminLayout({ s, title, section, notice, error, children, action
             </div>
           )}
           {alert && section !== 'usage' && <UsageAlert s={s} m={alert} />}
+          {!sales && s.plan.state === 'trial' && <TrialBanner s={s} />}
           {notice && <div class="alert alert-ok" role="status" data-autohide>{notice}</div>}
           {error && <div class="alert alert-err" role="alert">{error}</div>}
           {children}
@@ -176,6 +177,19 @@ export function AuthPage({ s, mode, error, next, setup: setupMode }: { s: Settin
       </body>
     </AdminShell>
   );
+}
+
+/**
+ * The owner's free trial (template 1.13, self-serve): days left, on every admin page. Salespeople do
+ * not see it. Nothing is locked by it; choosing a plan arrives with billing.
+ */
+function TrialBanner({ s }: { s: Settings }) {
+  const t = tr(s);
+  const ends = s.plan.trialEnds ? Date.parse(s.plan.trialEnds) : NaN;
+  if (Number.isNaN(ends)) return null;
+  const days = Math.ceil((ends - Date.now()) / 86400_000);
+  const text = days > 1 ? t('{n} days left in your free trial', { n: days }) : days === 1 ? t('Last day of your free trial') : t('Your free trial has ended');
+  return <div class="alert alert-trial" role="status" data-trial>{text}</div>;
 }
 
 /** The tour, in the admin's language with the store's own words, for public/tour.js. */
